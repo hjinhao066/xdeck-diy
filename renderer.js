@@ -65,52 +65,36 @@ const MIN_WIDTH = 240;
 const MAX_WIDTH = 900;
 const FIT_VISIBLE_COLUMNS = window.XDeckLayout.DEFAULT_VISIBLE_COLUMNS;
 const FIT_MIN_WIDTH = window.XDeckLayout.MIN_FITTED_COLUMN_WIDTH;
-const FIT_COLS_CHOICES = [3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
+const FIT_COLS_CHOICES = [2, 3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
 const ZOOM_BASE_WIDTH = window.XDeckLayout.ZOOM_BASE_COLUMN_WIDTH;
 const LOW_POWER_KEY = 'xdeck.lowPower.v1';
 const LOW_POWER_RADIUS = 1; // current column plus one neighbor on each side
 const LOW_POWER_MIN_LIVE = 2;
 const LOW_POWER_MAX_LIVE = 2;
 const SUSPENDED_URL = 'about:blank';
-const LOW_POWER_MEDIA_GUARD_JS = `
-(function(enabled){
-  if (!window.__xdeckLowPowerMediaGuard) {
-    var state = { enabled: !!enabled, recentUserInput: 0 };
-    window.__xdeckLowPowerMediaGuard = state;
-    ['pointerdown', 'keydown', 'touchstart'].forEach(function(type) {
-      window.addEventListener(type, function() { state.recentUserInput = Date.now(); }, true);
+// Media guard injected into each column. One capture-phase 'play' listener on
+// the document (no MutationObserver, no polling). Modes:
+//   0 = normal, 1 = block autoplay (low-power), 2 = column off-screen: pause all.
+const MEDIA_GUARD_JS = `
+(function(mode){
+  var g = window.__xdeckGuard;
+  if (!g) {
+    g = window.__xdeckGuard = { mode: 0, input: 0 };
+    ['pointerdown', 'keydown'].forEach(function(t) {
+      window.addEventListener(t, function() { g.input = Date.now(); }, true);
     });
-    function shouldAllowUserPlay() {
-      return Date.now() - state.recentUserInput < 1500;
-    }
-    function tame(video) {
-      if (!state.enabled || !video) return;
-      if (!video.__xdeckLowPowerBound) {
-        video.__xdeckLowPowerBound = true;
-        video.autoplay = false;
-        video.preload = 'metadata';
-        video.addEventListener('play', function() {
-          if (!state.enabled) return;
-          if (shouldAllowUserPlay()) {
-            video.__xdeckUserPlayed = true;
-            return;
-          }
-          if (!video.__xdeckUserPlayed) setTimeout(function() { video.pause(); }, 0);
-        }, true);
-      }
-      if (!video.__xdeckUserPlayed && !video.paused && !shouldAllowUserPlay()) video.pause();
-    }
-    function scan() {
-      if (!state.enabled) return;
-      document.querySelectorAll('video').forEach(tame);
-    }
-    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
-    window.setInterval(scan, 5000);
-    scan();
-  } else {
-    window.__xdeckLowPowerMediaGuard.enabled = !!enabled;
+    document.addEventListener('play', function(e) {
+      var v = e.target;
+      if (!g.mode || !(v instanceof HTMLMediaElement)) return;
+      if (g.mode === 1 && Date.now() - g.input < 1500) { v.__xdUser = true; return; }
+      if (g.mode === 2 || !v.__xdUser) v.pause();
+    }, true);
   }
-})(__LOW_POWER_ENABLED__);
+  g.mode = mode;
+  if (mode) document.querySelectorAll('video').forEach(function(v) {
+    if (!v.paused && (mode === 2 || !v.__xdUser)) v.pause();
+  });
+})(__MODE__);
 `;
 let lowPowerMode = localStorage.getItem(LOW_POWER_KEY) === 'true';
 let windowFocused = true;
@@ -417,16 +401,6 @@ function openRailMenu(anchor) {
   openPopMenu(anchor, items, 'right');
 }
 
-function openLayoutMenu(anchor) {
-  const cur = appConfig.fitCols || FIT_VISIBLE_COLUMNS;
-  openPopMenu(anchor, [
-    { header: '一屏显示' },
-    ...FIT_COLS_CHOICES.map(n => ({
-      label: n + ' 列等分', icon: ICONS.columns, checked: n === cur, onClick: () => applyFitCols(n),
-    })),
-  ], 'right');
-}
-
 function toggleLowPower() {
   lowPowerMode = !lowPowerMode;
   saveLowPowerPref();
@@ -461,9 +435,28 @@ function buildRail() {
   const bottom = document.getElementById('navBottom');
   bottom.innerHTML = '';
 
-  const layoutBtn = railBtn(ICONS.columns, '一屏几列', () => openLayoutMenu(layoutBtn));
+  // Hover reveals a number strip (2–6) beside the button; click a number to
+  // split the window into that many equal columns. Clicking the button itself
+  // re-equalizes at the current count.
+  const fitWrap = document.createElement('div');
+  fitWrap.className = 'fit-wrap';
+  const layoutBtn = railBtn(ICONS.columns, '一屏几列', () => applyFitCols(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
   layoutBtn.id = 'fitBtn';
-  bottom.appendChild(layoutBtn);
+  const strip = document.createElement('div');
+  strip.className = 'fit-strip';
+  strip.id = 'fitStrip';
+  FIT_COLS_CHOICES.forEach((n) => {
+    const b = document.createElement('button');
+    b.className = 'fit-num';
+    b.textContent = String(n);
+    b.title = '一屏 ' + n + ' 列';
+    b.setAttribute('aria-label', b.title);
+    b.dataset.cols = String(n);
+    b.onclick = (e) => { e.stopPropagation(); applyFitCols(n); };
+    strip.appendChild(b);
+  });
+  fitWrap.append(layoutBtn, strip);
+  bottom.appendChild(fitWrap);
 
   const themeBtn = railBtn(ICONS.moon, '切换主题', () => {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -503,13 +496,6 @@ function iconForCol(col) {
   if (/\/lists\b/.test(url)) return ICONS.layers;
   return ICONS.user;
 }
-function shortLabel(col) {
-  let t = String(col.title || '').trim();
-  t = t.replace(/^@[^/\s]+\//, '');            // "@me/美股" → "美股"
-  t = t.replace(/^x\.com\//, '');
-  return t || '列';
-}
-
 function fitWidthsInto(cols, n) {
   const width = window.XDeckLayout.computeFittedColumnWidth(deck.getBoundingClientRect().width, n, FIT_MIN_WIDTH);
   cols.forEach((col) => { col.width = width; });
@@ -531,6 +517,13 @@ function fitColumnsToViewport(cols) {
 
 function applyFitCols(n) {
   fitColumnsToViewport(n);
+  refreshFitStrip();
+}
+function refreshFitStrip() {
+  const cur = appConfig.fitCols || FIT_VISIBLE_COLUMNS;
+  document.querySelectorAll('#fitStrip .fit-num').forEach((el) => {
+    el.classList.toggle('active', Number(el.dataset.cols) === cur);
+  });
 }
 
 // ---- Proportional column zoom ----
@@ -554,8 +547,11 @@ function saveTextScale() {
 // layout (nav rail + fixed-width feed + whitespace) once a column gets wide.
 function applyColumnZoom(wv, widthPx) {
   try {
-    if (!wv || typeof wv.setZoomFactor !== 'function') return;
-    wv.setZoomFactor(window.XDeckLayout.computeColumnZoom(widthPx, textScale, ZOOM_BASE_WIDTH));
+    if (!wv || typeof wv.setZoomFactor !== 'function' || !wv.__domReady) return;
+    const z = window.XDeckLayout.computeColumnZoom(widthPx, textScale, ZOOM_BASE_WIDTH);
+    if (wv.__zoom === z) return;
+    wv.__zoom = z;
+    wv.setZoomFactor(z);
   } catch (err) {
     console.error('Error applying zoom to webview:', err);
   }
@@ -628,10 +624,23 @@ function markWebviewSuspended(wv, suspended) {
   if (wrap) wrap.classList.toggle('suspended', suspended);
 }
 
-function setWebviewLowPowerHints(wv, enabled) {
-  if (!wv || wv.dataset.loaded !== '1') return;
-  const source = LOW_POWER_MEDIA_GUARD_JS.replace('__LOW_POWER_ENABLED__', enabled ? 'true' : 'false');
-  try { wv.executeJavaScript(source).catch(() => {}); } catch (_) {}
+// Only talks to the guest when the mode actually changes (was: re-injected a
+// 2 KB script into every column on every scroll/resize/focus tick).
+function applyMediaGuard(wv, mode) {
+  if (!wv || wv.dataset.loaded !== '1' || !wv.__domReady) return;
+  if (wv.__guardMode === mode) return;
+  wv.__guardMode = mode;
+  try { wv.executeJavaScript(MEDIA_GUARD_JS.replace('__MODE__', String(mode))).catch(() => {}); } catch (_) {}
+}
+function guardModeFor(wv) {
+  const wrap = wv.closest('.column');
+  if (document.hidden || (wrap && !isWrapOnScreen(wrap))) return 2;
+  return lowPowerMode ? 1 : 0;
+}
+function isWrapOnScreen(wrap) {
+  const d = deck.getBoundingClientRect();
+  const r = wrap.getBoundingClientRect();
+  return Math.min(r.right, d.right) - Math.max(r.left, d.left) > 24;
 }
 
 function loadWebview(wv, col, delay = 0) {
@@ -640,7 +649,7 @@ function loadWebview(wv, col, delay = 0) {
   wv.dataset.url = url;
   if (wv.dataset.loaded === '1') {
     markWebviewSuspended(wv, false);
-    setWebviewLowPowerHints(wv, lowPowerMode);
+    applyMediaGuard(wv, guardModeFor(wv));
     return;
   }
   clearTimeout(wv.__loadTimer);
@@ -649,7 +658,6 @@ function loadWebview(wv, col, delay = 0) {
     wv.dataset.loaded = '1';
     markWebviewSuspended(wv, false);
     wv.setAttribute('src', url);
-    setWebviewLowPowerHints(wv, lowPowerMode);
     syncNav();
   }, delay);
 }
@@ -661,6 +669,7 @@ function suspendWebview(wv) {
     return;
   }
   wv.dataset.loaded = '0';
+  wv.__domReady = false;
   try { if (typeof wv.stop === 'function') wv.stop(); } catch (_) {}
   markWebviewSuspended(wv, true);
   wv.setAttribute('src', SUSPENDED_URL);
@@ -764,8 +773,11 @@ function buildColumn(col) {
   wv.addEventListener('leave-html-full-screen', () => wv.classList.remove('wv-fullscreen'));
   wv.addEventListener('dom-ready', () => {
     wv.insertCSS(columnCSS(navHiddenFor(col)));
+    wv.__domReady = true;
+    wv.__zoom = undefined;      // new document: zoom + guard must be re-applied
+    wv.__guardMode = undefined;
     applyColumnZoom(wv, col.width || DEFAULT_WIDTH);
-    setWebviewLowPowerHints(wv, lowPowerMode);
+    applyMediaGuard(wv, guardModeFor(wv));
   });
 
   // In-column navigation (clicking tweets, profiles, lists, etc.) is browsing
@@ -781,7 +793,7 @@ function buildColumn(col) {
         .trim();
       if (t && t !== col.title) {
         col.title = t; title.textContent = t;
-        const nav = navItems.get(col); if (nav) nav.label.textContent = shortLabel(col);
+        const nav = navItems.get(col); if (nav) nav.el.title = t;
         saveColumns();
       }
     }
@@ -919,7 +931,7 @@ function setColumnTitle(col, title, manual) {
   const wrap = wrapForCol(col);
   if (wrap) { const t = wrap.querySelector('.col-head .title'); if (t && t.textContent !== title) t.textContent = title; }
   const nav = navItems.get(col);
-  if (nav) { nav.label.textContent = shortLabel(col); nav.el.title = title; nav.dot.innerHTML = iconForCol(col); }
+  if (nav) { nav.el.title = title; nav.dot.innerHTML = iconForCol(col); }
   if (wrap) { const d = wrap.querySelector('.col-head .dot'); if (d) d.innerHTML = iconForCol(col); }
   saveColumns();
 }
@@ -938,13 +950,10 @@ function renderColNav() {
     item.setAttribute('aria-label', name);
     const dot = document.createElement('span'); dot.className = 'cn-icon';
     dot.innerHTML = iconForCol(col);
-    const label = document.createElement('span'); label.className = 'cn-label';
-    label.textContent = shortLabel(col);
-    item.append(dot, label);
+    item.append(dot);
     attachNavReorder(item, col);
-    attachNavRename(label, col);
     navListEl.appendChild(item);
-    navItems.set(col, { el: item, dot, label });
+    navItems.set(col, { el: item, dot });
   });
   const add = document.createElement('button');
   add.className = 'cn-add';
@@ -971,6 +980,11 @@ function jumpToColumn(col) {
   if (!wrap) return;
   setActiveCol(col);
   wrap.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  wrap.classList.remove('flash');
+  void wrap.offsetWidth; // restart the animation on repeated clicks
+  wrap.classList.add('flash');
+  clearTimeout(wrap.__flashT);
+  wrap.__flashT = setTimeout(() => wrap.classList.remove('flash'), 700);
   scheduleWebviewPowerUpdate(0);
   const wv = wrap.querySelector('webview');
   if (wv) { try { wv.focus(); } catch (_) {} }
@@ -997,12 +1011,6 @@ function startInlineRename(el, col, restoreText) {
     else el.textContent = restoreText();
   }, { once: true });
 }
-function attachNavRename(labelEl, col) {
-  labelEl.addEventListener('dblclick', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    startInlineRename(labelEl, col, () => shortLabel(col));
-  });
-}
 function attachHeadRename(titleEl, col) {
   titleEl.addEventListener('dblclick', (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -1015,8 +1023,6 @@ function attachHeadRename(titleEl, col) {
 function attachNavReorder(item, col) {
   item.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    const label = item.querySelector('.cn-label');
-    if (label && label.isContentEditable) return;
     e.preventDefault();
     const startX = e.clientX, startY = e.clientY;
     let dragging = false;
@@ -1388,6 +1394,7 @@ saveColumns();
 render();
 activeCol = columns[0] || null;
 syncNav();
+refreshFitStrip();
 
 let refitTimer = null;
 window.addEventListener('resize', () => {

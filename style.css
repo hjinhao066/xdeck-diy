@@ -65,7 +65,7 @@ body { display: flex; }
 /* ===== Left rail: one tile per column, utilities at the bottom ===== */
 #colNav {
   position: relative;
-  flex: 0 0 76px; width: 76px; height: 100%;
+  flex: 0 0 72px; width: 72px; height: 100%;
   display: flex; flex-direction: column; align-items: center;
   background: var(--rail-bg);
   border-right: 1px solid var(--hairline);
@@ -76,7 +76,7 @@ body.is-mac #colNav { padding-top: 48px; }
 
 #navList {
   flex: 1; min-height: 0; width: 100%;
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 4px 0 10px; overflow-y: auto; overflow-x: hidden;
   scrollbar-width: none;
 }
@@ -84,45 +84,29 @@ body.is-mac #colNav { padding-top: 48px; }
 
 .colnav-item {
   -webkit-app-region: no-drag;
-  width: 64px;
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 4px 0 5px;
+  display: flex; align-items: center; justify-content: center;
   cursor: pointer; user-select: none;
-  color: var(--muted);
 }
 .colnav-item .cn-icon {
-  width: 44px; height: 34px;
+  width: 44px; height: 40px;
   display: flex; align-items: center; justify-content: center;
-  border-radius: 11px;
+  border-radius: 12px;
   color: var(--icon);
   transition: background .15s ease, color .15s ease;
 }
-.colnav-item .cn-icon svg { width: 20px; height: 20px; stroke-width: 1.8; }
-.colnav-item .cn-label {
-  max-width: 64px;
-  font-size: 11px; font-weight: 500; line-height: 14px; letter-spacing: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: color .15s ease;
-}
+.colnav-item .cn-icon svg { width: 21px; height: 21px; stroke-width: 1.8; }
 .colnav-item:hover .cn-icon { background: var(--tile-hover); color: var(--text); }
-.colnav-item:hover .cn-label { color: var(--text); }
 .colnav-item.active .cn-icon { background: var(--tile-active); color: var(--text); }
 .colnav-item.active .cn-icon svg { stroke-width: 2.2; }
-.colnav-item.active .cn-label { color: var(--text); font-weight: 650; }
 .colnav-item.suspended .cn-icon { opacity: 0.4; }
 .colnav-item.cn-dragging { opacity: 0.35; }
 body.reordering, body.reordering * { cursor: grabbing !important; }
-.colnav-item .cn-label[contenteditable="true"] {
-  max-width: 70px; overflow: visible; text-overflow: clip; cursor: text;
-  outline: 1.5px solid var(--accent); border-radius: 4px;
-  padding: 0 3px; background: var(--card); color: var(--text);
-}
 
 .cn-add {
   -webkit-app-region: no-drag;
-  width: 44px; height: 34px; margin-top: 4px;
+  width: 44px; height: 40px; margin-top: 2px;
   display: flex; align-items: center; justify-content: center;
-  border: 1px dashed var(--border); border-radius: 11px;
+  border: 1px dashed var(--border); border-radius: 12px;
   background: transparent; color: var(--muted); cursor: pointer;
   transition: background .15s ease, color .15s ease, border-color .15s ease;
 }
@@ -146,6 +130,40 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 }
 .rail-btn:hover { background: var(--tile-hover); color: var(--text); }
 .rail-btn svg { width: 19px; height: 19px; stroke-width: 1.8; }
+
+/* Column-count picker: hover the button, a number strip slides out to the right. */
+.fit-wrap { position: relative; display: flex; -webkit-app-region: no-drag; }
+.fit-strip {
+  position: absolute; left: 100%; top: 50%;
+  display: flex; gap: 2px;
+  margin-left: 2px; padding: 4px;
+  background: var(--menu-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  z-index: 60;
+  opacity: 0; pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition: opacity .12s ease, transform .12s ease;
+}
+/* invisible bridge so the pointer can cross the gap without closing it */
+.fit-strip::before { content: ""; position: absolute; right: 100%; top: 0; width: 10px; height: 100%; }
+.fit-wrap:hover .fit-strip { opacity: 1; pointer-events: auto; transform: translate(6px, -50%); }
+.fit-num {
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border: none; border-radius: 8px;
+  background: transparent; color: var(--icon);
+  font: inherit; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.fit-num:hover { background: var(--tile-hover); color: var(--text); }
+.fit-num.active { background: var(--accent); color: #fff; }
+
+/* Rail click → the target column header pulses once so you see where it went. */
+.column.flash .col-head { animation: colFlash .7s ease-out; }
+@keyframes colFlash { 0%, 35% { background: var(--tile-active); } 100% { background: var(--card-head); } }
 
 /* ===== Popover menu ===== */
 #popBackdrop { position: fixed; inset: 0; z-index: 1500; }
