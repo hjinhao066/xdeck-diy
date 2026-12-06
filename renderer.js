@@ -155,6 +155,7 @@ function normalizeConfig(saved) {
       defaultColumns: Array.isArray(a.defaultColumns) && a.defaultColumns.length
         ? a.defaultColumns.map(c => ({ width: DEFAULT_WIDTH, ...c }))
         : undefined,
+      defaultColumnsRev: a.defaultColumnsRev || 0,
     }));
   } else if (Array.isArray(saved.columns)) {
     // migrate the old single-account config into the accounts model
@@ -232,18 +233,33 @@ function showToast(msg) {
   toast.__timer = setTimeout(() => toast.classList.remove('show'), 2500);
 }
 
+// Which default slot each live column came from. Kept off the column objects
+// (a WeakMap) so it is never saved; a column added later, even with the same
+// URL as a default, has no slot and never becomes a default.
+const defaultSlot = new WeakMap();
+function tagDefaultSlots() {
+  const base = defaultCols(getAccount());
+  const used = new Set();
+  columns.forEach((c) => {
+    const i = base.findIndex((d, k) => !used.has(k) && d.url === c.url);
+    if (i >= 0) { used.add(i); defaultSlot.set(c, i); } else defaultSlot.delete(c);
+  });
+}
+
 // Reordering columns by hand also reorders the launch defaults, so the order
-// survives a restart. Only default columns move; extra columns added this
-// session don't become defaults.
+// survives a restart. Only columns that came from a default slot move;
+// defaults that were closed this session keep their place.
 function syncDefaultOrder() {
   const acc = getAccount();
   const base = defaultCols(acc);
-  const pos = new Map(columns.map((c, i) => [c.url, i]));
-  const slots = [], inDeck = [];
-  base.forEach((c, i) => { if (pos.has(c.url)) { slots.push(i); inDeck.push(c); } });
-  inDeck.sort((a, b) => pos.get(a.url) - pos.get(b.url));
-  slots.forEach((s, k) => { base[s] = inDeck[k]; });
-  acc.defaultColumns = base;
+  const present = columns.filter(c => defaultSlot.has(c) && defaultSlot.get(c) < base.length);
+  const slots = present.map(c => defaultSlot.get(c)).sort((a, b) => a - b);
+  if (present.every((c, k) => defaultSlot.get(c) === slots[k])) return; // order unchanged
+  const next = base.slice();
+  present.forEach((c, k) => { next[slots[k]] = base[defaultSlot.get(c)]; });
+  present.forEach((c, k) => defaultSlot.set(c, slots[k]));
+  acc.defaultColumns = next;
+  acc.defaultColumnsRev = Date.now(); // newest edit wins across windows (main.js)
 }
 
 function setCurAsDefaultAndNotify() {
@@ -255,6 +271,8 @@ function setCurAsDefaultAndNotify() {
     hideNav: navHiddenFor(c),
     width: c.width || DEFAULT_WIDTH,
   }));
+  acc.defaultColumnsRev = Date.now();
+  tagDefaultSlots();
   saveColumns();
   showToast(`已将当前 ${columns.length} 列保存为每次默认打开项！`);
 }
@@ -263,14 +281,19 @@ function saveColumns() {
   const acc = getAccount();
   acc.columns = columns; // columns is a live ref to the active account's array
   if (isElectron && window.electronAPI.saveAccount) {
+    let ok = false;
     try {
-      window.electronAPI.saveAccount({
+      ok = window.electronAPI.saveAccount({
         account: acc,
         theme: appConfig.theme,
         fitWindow: appConfig.fitWindow,
         lastActiveAccount: activeAccountId,
-      });
+      }) !== false;
     } catch (e) { console.error('Failed to save account via IPC:', e); }
+    if (!ok && Date.now() - (saveColumns.lastWarn || 0) > 30000) {
+      saveColumns.lastWarn = Date.now();
+      showToast('设置没存上，重启后可能会丢');
+    }
   }
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(columns));
@@ -316,6 +339,7 @@ function switchAccount(id) {
   if (id === activeAccountId) return;
   activeAccountId = id;
   columns = getAccount().columns;
+  tagDefaultSlots();
   if (isElectron && window.electronAPI.setActivePartition) window.electronAPI.setActivePartition(partitionFor(id));
   saveColumns();
   render();
@@ -350,6 +374,7 @@ function deleteAccount() {
   if (isElectron && window.electronAPI.deleteAccount) window.electronAPI.deleteAccount(id);
   activeAccountId = appConfig.accounts[0].id;
   columns = getAccount().columns;
+  tagDefaultSlots();
   if (isElectron && window.electronAPI.setActivePartition) window.electronAPI.setActivePartition(partitionFor(activeAccountId));
   saveColumns(); render();
 }
@@ -445,6 +470,7 @@ function toggleLowPower() {
 function resetToDefaultLayout() {
   columns = defaultCols();
   getAccount().columns = columns;
+  tagDefaultSlots();
   fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);
   saveColumns();
   render();
@@ -972,7 +998,7 @@ function move(col, dir) {
   [columns[idx], columns[j]] = [columns[j], columns[idx]];
   syncDefaultOrder();
   saveColumns();
-  syncDeckOrder();
+  reorderDeck();
   renderColNav();
 }
 // Add/remove touch only the affected column. A full render() would tear
@@ -1079,7 +1105,7 @@ function syncDeckOrder() {
     if (i >= 0) child.style.order = String(i);
   }
 }
-function reorderDeck() { syncDeckOrder(); }
+function reorderDeck() { syncDeckOrder(); scheduleWebviewPowerUpdate(); }
 
 function renderColNav() {
   if (!navListEl) return;
@@ -1180,13 +1206,23 @@ function attachHeadRename(titleEl, col) {
 
 // Drag a sidebar entry to reorder; the deck columns reflow to match live (no
 // reload). Below the move threshold it's a plain click → jump to that column.
+// The pointer is captured on the rail list (tiles themselves get re-inserted
+// while reordering, which would drop a capture held by a tile), so the drag
+// keeps tracking over the X columns and always gets its pointerup. Esc, window
+// blur or a lost capture cancel it and put the original order back.
+let endActiveDrag = null;
 function attachNavReorder(item, col) {
-  item.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+  item.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    if (endActiveDrag) endActiveDrag(false);
     e.preventDefault();
+    const pid = e.pointerId;
     const startX = e.clientX, startY = e.clientY;
+    const startOrder = columns.slice();
     let dragging = false;
+    try { navListEl.setPointerCapture(pid); } catch (_) {}
     const onMove = (ev) => {
+      if (ev.pointerId !== pid) return;
       if (!dragging) {
         if (Math.abs(ev.clientX - startX) < 4 && Math.abs(ev.clientY - startY) < 4) return;
         dragging = true; document.body.classList.add('reordering');
@@ -1203,21 +1239,44 @@ function attachNavReorder(item, col) {
       const from = columns.indexOf(col), to = columns.indexOf(overCol);
       if (from < 0 || to < 0 || from === to) return;
       columns.splice(from, 1); columns.splice(to, 0, col);
-      // Reflow the deck to match the array — appendChild moves live webviews.
-      reorderDeck();
+      reorderDeck(); // CSS order only — live webviews stay put
       reorderNavTiles();
       const fresh = navItems.get(col);
       if (fresh) fresh.el.classList.add('cn-dragging');
     };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+    const finish = (commit) => {
+      endActiveDrag = null;
+      navListEl.removeEventListener('pointermove', onMove);
+      navListEl.removeEventListener('pointerup', onUp);
+      navListEl.removeEventListener('pointercancel', onCancel);
+      navListEl.removeEventListener('lostpointercapture', onCancel);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', onCancel);
+      try { if (navListEl.hasPointerCapture(pid)) navListEl.releasePointerCapture(pid); } catch (_) {}
       document.body.classList.remove('reordering');
-      if (dragging) { const fresh = navItems.get(col); if (fresh) fresh.el.classList.remove('cn-dragging'); syncDefaultOrder(); saveColumns(); }
-      else jumpToColumn(col); // it was a click, not a drag
+      const fresh = navItems.get(col);
+      if (fresh) fresh.el.classList.remove('cn-dragging');
+      if (!dragging) return;
+      if (commit) { syncDefaultOrder(); saveColumns(); return; }
+      const live = new Set(columns);
+      columns.splice(0, columns.length, ...startOrder.filter(c => live.has(c)));
+      reorderDeck(); reorderNavTiles();
     };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    const onUp = (ev) => {
+      if (ev.pointerId !== pid) return;
+      const wasDrag = dragging;
+      finish(true);
+      if (!wasDrag) jumpToColumn(col); // it was a click, not a drag
+    };
+    const onCancel = () => finish(false);
+    const onKey = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); } };
+    endActiveDrag = finish;
+    navListEl.addEventListener('pointermove', onMove);
+    navListEl.addEventListener('pointerup', onUp);
+    navListEl.addEventListener('pointercancel', onCancel);
+    navListEl.addEventListener('lostpointercapture', onCancel);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', onCancel);
   });
 }
 
@@ -1535,7 +1594,7 @@ const resetSystemDefaultBtn = document.getElementById('resetSystemDefaultBtn');
 if (resetSystemDefaultBtn) {
   resetSystemDefaultBtn.onclick = () => {
     renderDefaultColsRows(DEFAULT_COLUMNS.map(c => ({ ...c })));
-    showToast('已载入系统推荐预设（主页 / AI / 美股 / 搜索）');
+    showToast('已载入系统推荐预设（主页 / AI / 美股 / 数字游民 / 搜索）');
   };
 }
 
@@ -1553,8 +1612,10 @@ if (defaultColsSaveBtn) {
       ...c,
     }));
     // Apply immediately to current columns
+    acc.defaultColumnsRev = Date.now();
     columns = acc.defaultColumns.map(c => ({ ...c }));
     acc.columns = columns;
+    tagDefaultSlots();
     saveColumns();
     render();
     defaultColsDlg.close();
@@ -1568,6 +1629,7 @@ buildRail();
 // the account's saved defaults, which a drag in the rail reorders), equal-split so fitCols columns fill the window.
 columns = defaultCols();
 getAccount().columns = columns;
+tagDefaultSlots();
 fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);
 saveColumns();
 render();

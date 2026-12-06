@@ -18,6 +18,7 @@
   --icon: #536471;
   --icon-hover-bg: rgba(0, 0, 0, 0.06);
   --accent: #1d9bf0;
+  --accent-fill: #1679c4; /* same blue, darker: white text on it is 4.6:1 */
   --accent-soft: rgba(29, 155, 240, 0.12);
   --pill-bg: rgba(0, 0, 0, 0.05);
   --pill-bg-hover: rgba(0, 0, 0, 0.09);
@@ -44,6 +45,7 @@
   --icon: #a1a7ad;
   --icon-hover-bg: rgba(255, 255, 255, 0.12);
   --accent: #1d9bf0;
+  --accent-fill: #1679c4; /* same blue, darker: white text on it is 4.6:1 */
   --accent-soft: rgba(29, 155, 240, 0.22);
   --pill-bg: rgba(255, 255, 255, 0.10);
   --pill-bg-hover: rgba(255, 255, 255, 0.16);
@@ -236,7 +238,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 .fit-thumb {
   position: absolute; left: 4px; top: 4px;
   width: 32px; height: 32px; border-radius: 8px;
-  background: var(--accent);
+  background: var(--accent-fill);
   pointer-events: none;
   transition: transform var(--dur-move-3) var(--ease-spring);
 }
@@ -546,8 +548,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: c
 }
 .btn:hover { background: var(--pill-bg-hover); }
 .btn:active { transform: scale(var(--press-scale-soft)); transition-duration: var(--dur-move-1); transition-timing-function: var(--ease-out); }
-.btn.primary { background: var(--accent); color: #fff; }
-.btn.primary:hover { filter: brightness(1.06); }
+.btn.primary { background: var(--accent-fill); color: #fff; }
+.btn.primary:hover { filter: brightness(0.92); }
 .btn.left { margin-right: auto; background: transparent; color: var(--accent); }
 .btn.left:hover { background: var(--accent-soft); }
 

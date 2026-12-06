@@ -132,15 +132,41 @@ if (!gotTheLock) {
 
   app.whenReady().then(() => {
     const configPath = path.join(app.getPath('userData'), 'config.json');
-  const readConfig = () => {
-    try {
-      if (fs.existsSync(configPath)) return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    } catch (err) { console.error('Error loading config:', err); }
-    return null;
+  const backupPath = configPath + '.bak';
+  const parseFile = (f) => {
+    try { return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf-8')) : null; }
+    catch (err) { return { __corrupt: err }; }
   };
+  // A config that fails to parse is moved aside (never silently overwritten)
+  // and the last good copy (.bak, kept by writeConfig) is used instead.
+  // A missing config.json (e.g. just moved aside) also falls back to .bak, so
+  // the next save starts from the last good file instead of an empty one.
+  const readConfig = () => {
+    const cfg = parseFile(configPath);
+    if (cfg && !cfg.__corrupt) return cfg;
+    if (cfg && cfg.__corrupt) {
+      console.error('Config unreadable, keeping a copy:', cfg.__corrupt);
+      try { fs.renameSync(configPath, configPath + '.corrupt-' + Date.now()); } catch (_) {}
+    }
+    const bak = parseFile(backupPath);
+    return bak && !bak.__corrupt ? bak : null;
+  };
+  // Atomic: write + fsync a temp file, keep the old file as .bak, then rename.
+  // A crash mid-write leaves either the old or the new file, never half of one.
   const writeConfig = (cfg) => {
-    try { fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf-8'); }
-    catch (err) { console.error('Error saving config:', err); }
+    const tmp = configPath + '.tmp';
+    try {
+      const fd = fs.openSync(tmp, 'w');
+      try { fs.writeSync(fd, JSON.stringify(cfg, null, 2)); fs.fsyncSync(fd); }
+      finally { fs.closeSync(fd); }
+      if (fs.existsSync(configPath)) fs.copyFileSync(configPath, backupPath);
+      fs.renameSync(tmp, configPath);
+      return true;
+    } catch (err) {
+      console.error('Error saving config:', err);
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      return false;
+    }
   };
 
   ipcMain.on('load-config-sync', (event) => { event.returnValue = readConfig(); });
@@ -152,13 +178,20 @@ if (!gotTheLock) {
     if (!Array.isArray(cfg.accounts)) cfg.accounts = [];
     if (payload && payload.account) {
       const i = cfg.accounts.findIndex(a => a.id === payload.account.id);
-      if (i >= 0) cfg.accounts[i] = payload.account; else cfg.accounts.push(payload.account);
+      const incoming = { ...payload.account };
+      // Two windows on one account: a window holding an older copy of the
+      // launch defaults must not overwrite a newer order saved by the other.
+      const prev = i >= 0 ? cfg.accounts[i] : null;
+      if (prev && (prev.defaultColumnsRev || 0) > (incoming.defaultColumnsRev || 0)) {
+        incoming.defaultColumns = prev.defaultColumns;
+        incoming.defaultColumnsRev = prev.defaultColumnsRev;
+      }
+      if (i >= 0) cfg.accounts[i] = incoming; else cfg.accounts.push(incoming);
     }
     if (payload && payload.theme !== undefined) cfg.theme = payload.theme;
     if (payload && payload.fitWindow !== undefined) cfg.fitWindow = payload.fitWindow;
     if (payload && payload.lastActiveAccount) cfg.lastActiveAccount = payload.lastActiveAccount;
-    writeConfig(cfg);
-    event.returnValue = true;
+    event.returnValue = writeConfig(cfg);
   });
 
   ipcMain.on('delete-account-async', (_e, id) => {

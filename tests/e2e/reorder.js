@@ -36,6 +36,33 @@
   R.pagesKept = `${m1.filter(k => m0.includes(k) && k !== 'ERR').length}/${m0.length}`;
   await drag(n - 1, n - 2);
   R.afterDragBack = await state();
+  // Esc mid-drag: order snaps back, launch order not written
+  const defs0 = (await state()).defaults;
+  {
+    const [x0, y0] = await tile(n - 1), [, y1] = await tile(n - 3);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1 });
+    for (let k = 1; k <= 8; k++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 + (y1 - y0) * k / 8, button: 'left', buttons: 1 }); await sl(40); }
+    R.midDrag = (await state()).cols;
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sl(200);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x0, y: y1, button: 'left', clickCount: 1 });
+    await sl(800);
+    const st = await state();
+    R.escCancel = { cols: st.cols, visual: st.visual, defaultsUnchanged: st.defaults === defs0, reordering: await ev(`document.body.classList.contains('reordering')`) };
+  }
+  // A temporary column with the same URL as a default must not move the defaults
+  R.tempDupUrl = await ev(`(async()=>{
+    const before = (getAccount().defaultColumns||[]).map(c=>c.title).join(',');
+    addColumn({ title: 'tmp', url: columns[1].url, manualTitle: true });
+    await new Promise(r=>setTimeout(r,300));
+    const tmp = columns[columns.length-1];
+    // tmp sits last; matching by URL used to read it as AI and move AI to the end
+    syncDefaultOrder();
+    const after = (getAccount().defaultColumns||[]).map(c=>c.title).join(',');
+    removeCol(tmp);
+    return { unchanged: before === after, after };
+  })()`);
   console.log(JSON.stringify(R, null, 1));
   process.exit(0);
 })();
