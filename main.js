@@ -102,6 +102,8 @@ function createWindow(accountId = 'default') {
 
   win.__partition = partition; // updated when the window switches account
   win.loadFile('index.html', { query: { account: accountId } });
+  win.on('focus', () => win.webContents.send('window-focus-changed', true));
+  win.on('blur', () => win.webContents.send('window-focus-changed', false));
 
   // Compose / external popups open as a small window sharing THIS window's account.
   win.webContents.setWindowOpenHandler(() => ({
@@ -181,6 +183,15 @@ if (!gotTheLock) {
     try { contents.session.setUserAgent(CHROME_UA); } catch (_) {}
     contents.on('context-menu', (_ev, params) => popupContextMenu(contents, params));
     contents.on('dom-ready', () => contents.executeJavaScript(WEBVIEW_NAV_JS).catch(() => {}));
+    // Cmd/Ctrl+1..9 while a column has focus: let the deck jump columns.
+    contents.on('before-input-event', (ev, input) => {
+      if (input.type !== 'keyDown' || input.alt || input.shift || !(input.meta || input.control)) return;
+      if (!/^[1-9]$/.test(input.key)) return;
+      const host = contents.hostWebContents;
+      if (!host) return;
+      ev.preventDefault();
+      host.send('jump-column', Number(input.key));
+    });
   });
 
   const startCfg = readConfig();

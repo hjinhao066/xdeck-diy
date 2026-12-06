@@ -8,11 +8,8 @@
 <body>
   <!-- Global left panel: actions toolbar + column list (our own chrome, not X's) -->
   <nav id="colNav">
-    <div id="navTop"></div>
-    <div id="navCaption"><span id="navCaptionLabel">列</span><span id="navCount">0</span></div>
-    <div id="navList"></div>
+    <div id="navList" role="tablist" aria-label="列"></div>
     <div id="navBottom"></div>
-    <div id="navResizer" title="拖动调整宽度"></div>
   </nav>
 
   <div id="deck"></div>
@@ -73,9 +70,9 @@
     </div>
     <div id="defaultColsList" class="default-cols-list"></div>
     <div class="default-cols-toolbar">
-      <button type="button" class="btn" id="addDefaultColBtn">➕ 添加一列</button>
-      <button type="button" class="btn" id="setCurAsDefaultBtn" title="把当前窗口正在展示的列设为默认">📌 将当前列设为默认</button>
-      <button type="button" class="btn" id="resetSystemDefaultBtn" title="恢复为系统预设 (主页 / AI / 美股 / 收藏)">🔄 初始推荐预设</button>
+      <button type="button" class="btn" id="addDefaultColBtn">添加一列</button>
+      <button type="button" class="btn" id="setCurAsDefaultBtn" title="把当前窗口正在展示的列设为默认">将当前列设为默认</button>
+      <button type="button" class="btn" id="resetSystemDefaultBtn" title="恢复为系统预设 (主页 / AI / 美股 / 书签)">初始推荐预设</button>
     </div>
     <div class="row">
       <button type="button" class="btn" id="defaultColsCancel">取消</button>

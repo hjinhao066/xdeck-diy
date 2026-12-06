@@ -19,8 +19,23 @@ const ICONS = {
   moon:    S('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
   reset:   S('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
   fit:     S('<polyline points="4 7 4 4 7 4"/><polyline points="20 7 20 4 17 4"/><polyline points="4 17 4 20 7 20"/><polyline points="20 17 20 20 17 20"/>'),
+  battery: S('<rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><line x1="6" y1="11" x2="10" y2="11"/>'),
   user:    S('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
   grip:    S('<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>'),
+  home:    S('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'),
+  sparkles:S('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+  trend:   S('<polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/>'),
+  bookmark:S('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
+  bell:    S('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'),
+  mail:    S('<rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/>'),
+  search:  S('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'),
+  layers:  S('<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'),
+  columns: S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>'),
+  more:    S('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+  check:   S('<polyline points="20 6 9 17 4 12"/>'),
+  window:  S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>'),
+  trash:   S('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'),
+  pin:     S('<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>'),
   sliders: S('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>'),
 };
 
@@ -52,20 +67,62 @@ const FIT_VISIBLE_COLUMNS = window.XDeckLayout.DEFAULT_VISIBLE_COLUMNS;
 const FIT_MIN_WIDTH = window.XDeckLayout.MIN_FITTED_COLUMN_WIDTH;
 const FIT_COLS_CHOICES = [3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
 const ZOOM_BASE_WIDTH = window.XDeckLayout.ZOOM_BASE_COLUMN_WIDTH;
-// Left panel (actions toolbar + column list): draggable width + collapse.
-const NAV_DEFAULT_W = 200, NAV_MIN_W = 140, NAV_MAX_W = 380, NAV_COLLAPSED_W = 56;
-// Persisted in localStorage (UI prefs, not part of the account config).
-let navWidth = parseInt(localStorage.getItem('xdeck.navWidth'), 10) || NAV_DEFAULT_W;
-let navCollapsed = localStorage.getItem('xdeck.navCollapsed') === 'true';
-function saveNavPrefs() {
-  try { localStorage.setItem('xdeck.navWidth', String(navWidth)); localStorage.setItem('xdeck.navCollapsed', String(navCollapsed)); } catch (_) {}
+const LOW_POWER_KEY = 'xdeck.lowPower.v1';
+const LOW_POWER_RADIUS = 1; // current column plus one neighbor on each side
+const LOW_POWER_MIN_LIVE = 2;
+const LOW_POWER_MAX_LIVE = 2;
+const SUSPENDED_URL = 'about:blank';
+const LOW_POWER_MEDIA_GUARD_JS = `
+(function(enabled){
+  if (!window.__xdeckLowPowerMediaGuard) {
+    var state = { enabled: !!enabled, recentUserInput: 0 };
+    window.__xdeckLowPowerMediaGuard = state;
+    ['pointerdown', 'keydown', 'touchstart'].forEach(function(type) {
+      window.addEventListener(type, function() { state.recentUserInput = Date.now(); }, true);
+    });
+    function shouldAllowUserPlay() {
+      return Date.now() - state.recentUserInput < 1500;
+    }
+    function tame(video) {
+      if (!state.enabled || !video) return;
+      if (!video.__xdeckLowPowerBound) {
+        video.__xdeckLowPowerBound = true;
+        video.autoplay = false;
+        video.preload = 'metadata';
+        video.addEventListener('play', function() {
+          if (!state.enabled) return;
+          if (shouldAllowUserPlay()) {
+            video.__xdeckUserPlayed = true;
+            return;
+          }
+          if (!video.__xdeckUserPlayed) setTimeout(function() { video.pause(); }, 0);
+        }, true);
+      }
+      if (!video.__xdeckUserPlayed && !video.paused && !shouldAllowUserPlay()) video.pause();
+    }
+    function scan() {
+      if (!state.enabled) return;
+      document.querySelectorAll('video').forEach(tame);
+    }
+    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+    window.setInterval(scan, 5000);
+    scan();
+  } else {
+    window.__xdeckLowPowerMediaGuard.enabled = !!enabled;
+  }
+})(__LOW_POWER_ENABLED__);
+`;
+let lowPowerMode = localStorage.getItem(LOW_POWER_KEY) === 'true';
+let windowFocused = true;
+function saveLowPowerPref() {
+  try { localStorage.setItem(LOW_POWER_KEY, lowPowerMode ? 'true' : 'false'); } catch (_) {}
 }
 
 const DEFAULT_COLUMNS = [
   { title: '主页', url: 'https://x.com/home', manualTitle: true },
   { title: 'AI', url: 'https://x.com/i/lists/2062302318897611056', manualTitle: true },
   { title: '美股', url: 'https://x.com/i/lists/2059566674173743297', manualTitle: true },
-  { title: '收藏', url: 'https://x.com/i/bookmarks', manualTitle: true },
+  { title: '书签', url: 'https://x.com/i/bookmarks', manualTitle: true },
 ];
 
 function defaultCols(account) {
@@ -142,7 +199,7 @@ function loadConfig() {
   }
   // fitCols is a UI pref kept in localStorage in both modes (not in the IPC config).
   try {
-    const rawFitCols = parseInt(localStorage.getItem('xdeck.fitcols.v1'), 10);
+    const rawFitCols = parseInt(localStorage.getItem('xdeck.fitcols.v2'), 10);
     if (FIT_COLS_CHOICES.includes(rawFitCols)) appConfig.fitCols = rawFitCols;
   } catch (_) {}
 }
@@ -217,7 +274,7 @@ function saveColumns() {
     localStorage.setItem(STORE_KEY, JSON.stringify(columns));
     localStorage.setItem(THEME_KEY, appConfig.theme);
     localStorage.setItem('xdeck.fit.v1', appConfig.fitWindow ? 'true' : 'false');
-    localStorage.setItem('xdeck.fitcols.v1', String(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
+    localStorage.setItem('xdeck.fitcols.v2', String(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
   } catch (_) {}
 }
 
@@ -260,7 +317,6 @@ function switchAccount(id) {
   if (isElectron && window.electronAPI.setActivePartition) window.electronAPI.setActivePartition(partitionFor(id));
   saveColumns();
   render();
-  buildAccountMenu();
 }
 async function addAccountAndOpen() {
   const name = await promptDialog('新账号名称（会在新窗口打开，空白会话需登录一次）：', '账号 ' + (appConfig.accounts.length + 1));
@@ -273,7 +329,6 @@ async function addAccountAndOpen() {
   }
   if (isElectron && window.electronAPI.openAccountWindow) window.electronAPI.openAccountWindow(id);
   else switchAccount(id);
-  buildAccountMenu();
 }
 function openCurrentInNewWindow() {
   if (isElectron && window.electronAPI.openAccountWindow) window.electronAPI.openAccountWindow(activeAccountId);
@@ -282,7 +337,7 @@ async function renameAccount() {
   const acc = getAccount();
   const name = await promptDialog('重命名当前账号：', acc.name);
   if (!name) return;
-  acc.name = name; saveColumns(); buildAccountMenu();
+  acc.name = name; saveColumns();
 }
 function deleteAccount() {
   if (appConfig.accounts.length <= 1) { alert('至少保留一个账号'); return; }
@@ -294,52 +349,98 @@ function deleteAccount() {
   activeAccountId = appConfig.accounts[0].id;
   columns = getAccount().columns;
   if (isElectron && window.electronAPI.setActivePartition) window.electronAPI.setActivePartition(partitionFor(activeAccountId));
-  saveColumns(); render(); buildAccountMenu();
+  saveColumns(); render();
 }
 
-function buildAccountMenu() {
-  let menu = document.getElementById('acctMenu');
-  if (!menu) {
-    menu = document.createElement('div');
-    menu.id = 'acctMenu';
-    document.body.appendChild(menu);
-    document.addEventListener('click', (e) => {
-      if (!menu.contains(e.target) && !e.target.closest('#acctBtn')) menu.classList.remove('open');
-    });
-  }
-  menu.innerHTML = '';
-  const head = document.createElement('div'); head.className = 'acct-head'; head.textContent = '账号 / 多窗口';
-  menu.appendChild(head);
-  appConfig.accounts.forEach(a => {
-    const row = document.createElement('button');
-    row.className = 'acct-row' + (a.id === activeAccountId ? ' active' : '');
-    row.textContent = (a.id === activeAccountId ? '● ' : '○ ') + a.name;
-    row.onclick = () => { menu.classList.remove('open'); switchAccount(a.id); };
-    menu.appendChild(row);
-  });
-  const sep = document.createElement('div'); sep.className = 'acct-sep'; menu.appendChild(sep);
-  const item = (label, cls, fn) => {
-    const b = document.createElement('button');
-    b.className = 'acct-row' + (cls ? ' ' + cls : '');
-    b.textContent = label;
-    b.onclick = () => { menu.classList.remove('open'); fn(); };
-    menu.appendChild(b);
-  };
-  item('⚙️ 默认打开设置（编辑默认列）', '', openDefaultColsDialog);
-  item('📌 将当前列保存为默认打开', '', setCurAsDefaultAndNotify);
-  const sep2 = document.createElement('div'); sep2.className = 'acct-sep'; menu.appendChild(sep2);
-  item('➕ 新账号（开新窗口）', '', addAccountAndOpen);
-  item('🪟 当前账号开新窗口', '', openCurrentInNewWindow);
-  item('✏️ 重命名当前账号', '', renameAccount);
-  item('🗑️ 删除当前账号', 'danger', deleteAccount);
+// ---- Popover menu (rail "more", column "more", layout picker) ----
+// A transparent backdrop catches the outside click: clicks that land inside a
+// <webview> never reach this document, so a document listener can't close it.
+function closePopMenu() {
+  const bd = document.getElementById('popBackdrop');
+  if (bd) bd.remove();
 }
-function toggleAccountMenu(btn) {
-  buildAccountMenu();
-  const menu = document.getElementById('acctMenu');
-  const r = btn.getBoundingClientRect();
-  menu.style.top = r.top + 'px';
-  menu.style.left = (r.right + 8) + 'px';
-  menu.classList.toggle('open');
+function openPopMenu(anchor, items, side = 'right') {
+  closePopMenu();
+  const bd = document.createElement('div');
+  bd.id = 'popBackdrop';
+  bd.addEventListener('mousedown', (e) => { if (e.target === bd) closePopMenu(); });
+  const menu = document.createElement('div');
+  menu.className = 'pop-menu';
+  menu.setAttribute('role', 'menu');
+  items.forEach((it) => {
+    if (!it) return;
+    if (it.sep) { const s = document.createElement('div'); s.className = 'pop-sep'; menu.appendChild(s); return; }
+    if (it.header) { const h = document.createElement('div'); h.className = 'pop-head'; h.textContent = it.header; menu.appendChild(h); return; }
+    const b = document.createElement('button');
+    b.className = 'pop-item' + (it.danger ? ' danger' : '') + (it.active ? ' active' : '');
+    b.setAttribute('role', 'menuitem');
+    b.innerHTML = '<span class="pop-ico">' + (it.icon || '') + '</span><span class="pop-label"></span><span class="pop-check">' + (it.checked ? ICONS.check : '') + '</span>';
+    b.querySelector('.pop-label').textContent = it.label;
+    b.onclick = () => { closePopMenu(); it.onClick && it.onClick(); };
+    menu.appendChild(b);
+  });
+  bd.appendChild(menu);
+  document.body.appendChild(bd);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  let left, top;
+  if (side === 'below') { left = r.right - mw; top = r.bottom + 6; }
+  else { left = r.right + 10; top = r.bottom - mh; if (top < 8) top = r.top; }
+  left = Math.max(8, Math.min(window.innerWidth - mw - 8, left));
+  top = Math.max(8, Math.min(window.innerHeight - mh - 8, top));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopMenu(); });
+window.addEventListener('blur', closePopMenu);
+
+function openRailMenu(anchor) {
+  const items = [
+    { label: '添加 X 列表', icon: ICONS.list, onClick: openListDialog },
+    { label: '刷新全部列', icon: ICONS.reload, onClick: refreshLiveWebviews },
+    { label: '低电量模式', icon: ICONS.battery, checked: lowPowerMode, onClick: toggleLowPower },
+    { sep: true },
+    { label: '默认打开设置', icon: ICONS.sliders, onClick: openDefaultColsDialog },
+    { label: '当前列设为默认', icon: ICONS.pin, onClick: setCurAsDefaultAndNotify },
+    { label: '恢复默认布局', icon: ICONS.reset, onClick: resetToDefaultLayout },
+    { sep: true },
+    { header: '账号' },
+    ...appConfig.accounts.map(a => ({
+      label: a.name, icon: ICONS.user, active: a.id === activeAccountId, checked: a.id === activeAccountId,
+      onClick: () => switchAccount(a.id),
+    })),
+    { label: '新账号（新窗口）', icon: ICONS.plus, onClick: addAccountAndOpen },
+    { label: '当前账号开新窗口', icon: ICONS.window, onClick: openCurrentInNewWindow },
+    { label: '重命名当前账号', icon: ICONS.edit, onClick: renameAccount },
+    { label: '删除当前账号', icon: ICONS.trash, danger: true, onClick: deleteAccount },
+  ];
+  openPopMenu(anchor, items, 'right');
+}
+
+function openLayoutMenu(anchor) {
+  const cur = appConfig.fitCols || FIT_VISIBLE_COLUMNS;
+  openPopMenu(anchor, [
+    { header: '一屏显示' },
+    ...FIT_COLS_CHOICES.map(n => ({
+      label: n + ' 列等分', icon: ICONS.columns, checked: n === cur, onClick: () => applyFitCols(n),
+    })),
+  ], 'right');
+}
+
+function toggleLowPower() {
+  lowPowerMode = !lowPowerMode;
+  saveLowPowerPref();
+  scheduleWebviewPowerUpdate(0);
+  showToast(lowPowerMode ? '低电量模式已开：只保留可见列在线' : '低电量模式已关');
+}
+
+function resetToDefaultLayout() {
+  columns = defaultCols();
+  getAccount().columns = columns;
+  fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);
+  saveColumns();
+  render();
+  showToast('已恢复默认布局');
 }
 
 // ---- Theme ----
@@ -349,58 +450,20 @@ function applyTheme(theme) {
   if (btn) {
     btn.innerHTML = theme === 'dark' ? ICONS.sun : ICONS.moon;
     btn.title = theme === 'dark' ? '切换浅色' : '切换深色';
+    btn.setAttribute('aria-label', btn.title);
   }
   appConfig.theme = theme;
   saveColumns();
 }
 
-// ---- Left panel toolbar (actions) ----
+// ---- Left rail: one icon per column + utilities ----
 function buildRail() {
-  const top = document.getElementById('navTop');
   const bottom = document.getElementById('navBottom');
-  top.innerHTML = ''; bottom.innerHTML = '';
+  bottom.innerHTML = '';
 
-  // Top row = primary actions: collapse, add column, add list, refresh all.
-  const collapseBtn = railBtn(ICONS.left, '折叠侧栏', () => setNavCollapsed(!navCollapsed));
-  collapseBtn.id = 'navCollapseBtn';
-  top.appendChild(collapseBtn);
-  top.appendChild(railBtn(ICONS.plus, '添加列', openDialog, true));
-  top.appendChild(railBtn(ICONS.list, '添加 X 列表', openListDialog));
-  top.appendChild(railBtn(ICONS.reload, '全部刷新', () =>
-    document.querySelectorAll('webview').forEach(wv => wv.reload())));
-
-  // Bottom row = utilities: account, fit, theme, reset.
-  const acctBtn = railBtn(ICONS.user, '账号 / 多窗口', () => toggleAccountMenu(acctBtn));
-  acctBtn.id = 'acctBtn';
-  bottom.appendChild(acctBtn);
-
-  // Fit button: CLICK makes every column equal-width for the current count;
-  // HOVER reveals a menu to pick how many columns (2–5) fill the window. The
-  // deck area (window minus sidebar) splits into that many equal columns;
-  // overflow columns keep the same width and scroll.
-  const fitWrap = document.createElement('div');
-  fitWrap.className = 'fit-wrap';
-  const fitBtn = railBtn(ICONS.fit, '按窗口等宽（悬停选列数）', () => applyFitCols(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
-  fitBtn.id = 'fitBtn';
-  const fitMenu = document.createElement('div');
-  fitMenu.className = 'fit-menu';
-  fitMenu.id = 'fitMenu';
-  FIT_COLS_CHOICES.forEach((n) => {
-    const item = document.createElement('button');
-    item.className = 'fit-menu-item';
-    item.textContent = String(n);
-    item.title = n + ' 列等宽';
-    item.dataset.cols = String(n);
-    item.onclick = (e) => { e.stopPropagation(); applyFitCols(n); };
-    fitMenu.appendChild(item);
-  });
-  fitWrap.appendChild(fitBtn);
-  fitWrap.appendChild(fitMenu);
-  bottom.appendChild(fitWrap);
-
-  const defaultColsBtn = railBtn(ICONS.sliders, '默认打开设置（编辑每次默认打开的列）', openDefaultColsDialog);
-  defaultColsBtn.id = 'defaultColsBtn';
-  bottom.appendChild(defaultColsBtn);
+  const layoutBtn = railBtn(ICONS.columns, '一屏几列', () => openLayoutMenu(layoutBtn));
+  layoutBtn.id = 'fitBtn';
+  bottom.appendChild(layoutBtn);
 
   const themeBtn = railBtn(ICONS.moon, '切换主题', () => {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -409,101 +472,65 @@ function buildRail() {
   themeBtn.id = 'themeBtn';
   bottom.appendChild(themeBtn);
 
-  bottom.appendChild(railBtn(ICONS.reset, '恢复默认布局', () => {
-    if (confirm('恢复默认列布局？（将按默认设置打开主页、AI、美股、收藏等列）')) {
-      columns = defaultCols();
-      saveColumns();
-      render();
-      showToast('已恢复默认列布局');
-    }
-  }));
+  const moreBtn = railBtn(ICONS.more, '更多', () => openRailMenu(moreBtn));
+  moreBtn.id = 'railMoreBtn';
+  bottom.appendChild(moreBtn);
 
   applyTheme(appConfig.theme);
 }
 
-// ---- Left panel width + collapse ----
-const colNavEl = document.getElementById('colNav');
-function applyNavWidth() {
-  const w = navCollapsed ? NAV_COLLAPSED_W : navWidth;
-  colNavEl.style.flex = '0 0 ' + w + 'px';
-  colNavEl.style.width = w + 'px';
-}
-function setNavCollapsed(v) {
-  navCollapsed = v;
-  colNavEl.classList.toggle('collapsed', v);
-  const btn = document.getElementById('navCollapseBtn');
-  if (btn) { btn.innerHTML = v ? ICONS.right : ICONS.left; btn.title = v ? '展开侧栏' : '折叠侧栏'; }
-  applyNavWidth();
-  saveNavPrefs();
-}
-function attachNavResize(handle) {
-  handle.addEventListener('mousedown', (e) => {
-    if (navCollapsed) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = colNavEl.getBoundingClientRect().width;
-    document.body.classList.add('resizing');
-    const onMove = (ev) => {
-      const w = Math.max(NAV_MIN_W, Math.min(NAV_MAX_W, startW + (ev.clientX - startX)));
-      colNavEl.style.flex = '0 0 ' + w + 'px';
-      colNavEl.style.width = w + 'px';
-    };
-    const onUp = () => {
-      document.body.classList.remove('resizing');
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      navWidth = Math.round(colNavEl.getBoundingClientRect().width);
-      saveNavPrefs();
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
-}
-
-function railBtn(svg, tip, onClick, accent) {
+function railBtn(svg, tip, onClick) {
   const b = document.createElement('button');
-  b.className = 'rail-btn' + (accent ? ' accent' : '');
+  b.className = 'rail-btn';
   b.innerHTML = svg;
   b.title = tip;
+  b.setAttribute('aria-label', tip);
   b.onclick = onClick;
   return b;
 }
 
+// Icon + short label for a column, derived from its URL (and title for lists).
+function iconForCol(col) {
+  const url = String(col.url || '');
+  const title = String(col.title || '');
+  if (/x\.com\/home\b/.test(url)) return ICONS.home;
+  if (/\/bookmarks\b/.test(url)) return ICONS.bookmark;
+  if (/\/notifications\b/.test(url)) return ICONS.bell;
+  if (/\/messages\b/.test(url)) return ICONS.mail;
+  if (/\/(search|explore)\b/.test(url)) return ICONS.search;
+  if (/\/grok\b/.test(url) || /\bAI\b/i.test(title)) return ICONS.sparkles;
+  if (/股|stock|market|\$/i.test(title)) return ICONS.trend;
+  if (/\/lists\b/.test(url)) return ICONS.layers;
+  return ICONS.user;
+}
+function shortLabel(col) {
+  let t = String(col.title || '').trim();
+  t = t.replace(/^@[^/\s]+\//, '');            // "@me/美股" → "美股"
+  t = t.replace(/^x\.com\//, '');
+  return t || '列';
+}
+
+function fitWidthsInto(cols, n) {
+  const width = window.XDeckLayout.computeFittedColumnWidth(deck.getBoundingClientRect().width, n, FIT_MIN_WIDTH);
+  cols.forEach((col) => { col.width = width; });
+}
+
+// Equal-split the deck into n columns. While `fitted`, window resizes re-split;
+// dragging a column edge by hand turns it off until the next fit.
+let fitted = true;
 function fitColumnsToViewport(cols) {
   const n = FIT_COLS_CHOICES.includes(cols) ? cols : (appConfig.fitCols || FIT_VISIBLE_COLUMNS);
-  const width = window.XDeckLayout.computeFittedColumnWidth(
-    deck.getBoundingClientRect().width,
-    n,
-    FIT_MIN_WIDTH,
-  );
   appConfig.fitCols = n;
-  columns.forEach((col) => { col.width = width; });
+  fitted = true;
+  fitWidthsInto(columns, n);
   appConfig.fitWindow = false;
   deck.style.overflowX = 'auto';
   saveColumns();
   updateColumnStyles();
 }
 
-// Highlight the menu item matching the active column count.
-function refreshFitMenu() {
-  const cur = appConfig.fitCols || FIT_VISIBLE_COLUMNS;
-  document.querySelectorAll('#fitMenu .fit-menu-item').forEach((el) => {
-    el.classList.toggle('active', Number(el.dataset.cols) === cur);
-  });
-}
-
-// Apply an equal-width split for n columns, with a brief accent flash.
 function applyFitCols(n) {
   fitColumnsToViewport(n);
-  const btn = document.getElementById('fitBtn');
-  if (btn) { btn.classList.add('accent'); setTimeout(() => btn.classList.remove('accent'), 180); }
-  refreshFitMenu();
-}
-
-// The fit button + menu are wired in buildRail(); just set the initial state.
-function installFitColumnsAction() {
-  appConfig.fitWindow = false;
-  refreshFitMenu();
 }
 
 // ---- Proportional column zoom ----
@@ -548,13 +575,9 @@ function render() {
   deck.innerHTML = '';
   deck.style.overflowX = 'auto';
   columns.forEach((col) => deck.appendChild(buildColumn(col)));
-  // Stagger the initial loads. Firing every column at x.com simultaneously
-  // on the same session makes X's anti-bot throttle the boot, leaving every
-  // column stuck on the splash screen. Load them one-by-one instead.
-  deck.querySelectorAll('webview').forEach((wv, i) => {
-    setTimeout(() => wv.setAttribute('src', wv.dataset.url), i * 600);
-  });
   renderColNav();
+  updateColumnStyles();
+  scheduleWebviewPowerUpdate(0);
 }
 
 function updateColumnStyles() {
@@ -568,6 +591,140 @@ function updateColumnStyles() {
     wrap.style.width = `${col.width || DEFAULT_WIDTH}px`;
     applyColumnZoom(wrap.querySelector('webview'), col.width || DEFAULT_WIDTH);
   });
+  scheduleWebviewPowerUpdate();
+}
+
+let powerUpdateTimer = null;
+
+function scheduleWebviewPowerUpdate(delay = 120) {
+  clearTimeout(powerUpdateTimer);
+  powerUpdateTimer = setTimeout(updateWebviewPowerState, delay);
+}
+
+function currentViewportIndex() {
+  const fallback = Math.max(0, columns.indexOf(activeCol));
+  const deckRect = deck.getBoundingClientRect();
+  const deckCenter = deckRect.left + deckRect.width / 2;
+  let bestIdx = fallback;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  columns.forEach((col, i) => {
+    const wrap = wrapForCol(col);
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const overlap = Math.min(rect.right, deckRect.right) - Math.max(rect.left, deckRect.left);
+    if (overlap <= 0) return;
+    const score = Math.abs((rect.left + rect.width / 2) - deckCenter);
+    if (score < bestScore) { bestScore = score; bestIdx = i; }
+  });
+
+  return bestIdx;
+}
+
+function markWebviewSuspended(wv, suspended) {
+  wv.classList.toggle('suspended', suspended);
+  wv.hidden = suspended;
+  const wrap = wv.closest('.column');
+  if (wrap) wrap.classList.toggle('suspended', suspended);
+}
+
+function setWebviewLowPowerHints(wv, enabled) {
+  if (!wv || wv.dataset.loaded !== '1') return;
+  const source = LOW_POWER_MEDIA_GUARD_JS.replace('__LOW_POWER_ENABLED__', enabled ? 'true' : 'false');
+  try { wv.executeJavaScript(source).catch(() => {}); } catch (_) {}
+}
+
+function loadWebview(wv, col, delay = 0) {
+  const url = (col && col.url) || wv.dataset.url;
+  if (!url) return;
+  wv.dataset.url = url;
+  if (wv.dataset.loaded === '1') {
+    markWebviewSuspended(wv, false);
+    setWebviewLowPowerHints(wv, lowPowerMode);
+    return;
+  }
+  clearTimeout(wv.__loadTimer);
+  wv.__loadTimer = setTimeout(() => {
+    if (!wv.isConnected) return;
+    wv.dataset.loaded = '1';
+    markWebviewSuspended(wv, false);
+    wv.setAttribute('src', url);
+    setWebviewLowPowerHints(wv, lowPowerMode);
+    syncNav();
+  }, delay);
+}
+
+function suspendWebview(wv) {
+  clearTimeout(wv.__loadTimer);
+  if (wv.dataset.loaded !== '1' && wv.getAttribute('src') === SUSPENDED_URL) {
+    markWebviewSuspended(wv, true);
+    return;
+  }
+  wv.dataset.loaded = '0';
+  try { if (typeof wv.stop === 'function') wv.stop(); } catch (_) {}
+  markWebviewSuspended(wv, true);
+  wv.setAttribute('src', SUSPENDED_URL);
+}
+
+function reloadWebview(wv, col) {
+  loadWebview(wv, col, 0);
+  setTimeout(() => {
+    try { if (typeof wv.reload === 'function') wv.reload(); } catch (_) {}
+  }, 60);
+}
+
+function refreshLiveWebviews() {
+  deck.querySelectorAll('webview').forEach((wv) => {
+    const col = wv.closest('.column') && wv.closest('.column').__col;
+    if (!lowPowerMode || wv.dataset.loaded === '1') reloadWebview(wv, col);
+  });
+}
+
+function liveColumnIndexes(currentIndex) {
+  const deckRect = deck.getBoundingClientRect();
+  const deckCenter = deckRect.left + deckRect.width / 2;
+  const visible = [];
+
+  columns.forEach((col, index) => {
+    const wrap = wrapForCol(col);
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const overlap = Math.min(rect.right, deckRect.right) - Math.max(rect.left, deckRect.left);
+    if (overlap <= 24) return;
+    visible.push({ index, score: Math.abs((rect.left + rect.width / 2) - deckCenter) });
+  });
+
+  visible.sort((a, b) => a.score - b.score);
+  const live = new Set(visible.slice(0, Math.max(LOW_POWER_MAX_LIVE, appConfig.fitCols || FIT_VISIBLE_COLUMNS)).map((v) => v.index));
+  live.add(currentIndex);
+
+  for (let offset = 1; live.size < LOW_POWER_MIN_LIVE && offset <= LOW_POWER_RADIUS; offset++) {
+    if (currentIndex - offset >= 0) live.add(currentIndex - offset);
+    if (currentIndex + offset < columns.length) live.add(currentIndex + offset);
+  }
+
+  return live;
+}
+
+function updateWebviewPowerState() {
+  const shouldSuspendAll = lowPowerMode && (!windowFocused || document.hidden);
+  const currentIndex = currentViewportIndex();
+  const liveIndexes = shouldSuspendAll ? new Set() : (lowPowerMode ? liveColumnIndexes(currentIndex) : null);
+  let loadDelay = 0;
+
+  columns.forEach((col, index) => {
+    const wrap = wrapForCol(col);
+    const wv = wrap && wrap.querySelector('webview');
+    if (!wv) return;
+    if (!lowPowerMode || liveIndexes.has(index)) {
+      loadWebview(wv, col, loadDelay);
+      if (wv.dataset.loaded !== '1') loadDelay += 600;
+    } else {
+      suspendWebview(wv);
+    }
+  });
+
+  syncNav();
 }
 
 function buildColumn(col) {
@@ -584,6 +741,7 @@ function buildColumn(col) {
 
   const dot = document.createElement('span');
   dot.className = 'dot';
+  dot.innerHTML = iconForCol(col);
 
   const title = document.createElement('span');
   title.className = 'title';
@@ -600,9 +758,14 @@ function buildColumn(col) {
   wv.addEventListener('ipc-message', (e) => {
     if (e.channel === 'open-image' && e.args[0]) openLightbox(e.args[0]);
   });
+  // HTML5 fullscreen (video expand button): a webview only fullscreens within
+  // its own bounds, so promote it to cover the whole window for the duration.
+  wv.addEventListener('enter-html-full-screen', () => wv.classList.add('wv-fullscreen'));
+  wv.addEventListener('leave-html-full-screen', () => wv.classList.remove('wv-fullscreen'));
   wv.addEventListener('dom-ready', () => {
     wv.insertCSS(columnCSS(navHiddenFor(col)));
     applyColumnZoom(wv, col.width || DEFAULT_WIDTH);
+    setWebviewLowPowerHints(wv, lowPowerMode);
   });
 
   // In-column navigation (clicking tweets, profiles, lists, etc.) is browsing
@@ -618,7 +781,7 @@ function buildColumn(col) {
         .trim();
       if (t && t !== col.title) {
         col.title = t; title.textContent = t;
-        const nav = navItems.get(col); if (nav) nav.label.textContent = t;
+        const nav = navItems.get(col); if (nav) nav.label.textContent = shortLabel(col);
         saveColumns();
       }
     }
@@ -627,7 +790,7 @@ function buildColumn(col) {
   wv.addEventListener('did-navigate-in-page', syncState);
   wv.addEventListener('page-title-updated', syncState);
 
-  // Secondary controls (revealed on hover)
+  // Back/forward appear only when there is history; refresh + more stay.
   const secondary = document.createElement('span');
   secondary.className = 'secondary';
 
@@ -640,37 +803,38 @@ function buildColumn(col) {
 
   const updateNavButtons = () => {
     // canGoBack/canGoForward throw if the webview isn't attached/dom-ready yet.
-    // Guard so a re-render (account switch, add/remove col) never aborts mid-build.
-    try { backBtn.disabled = (typeof wv.canGoBack === 'function') ? !wv.canGoBack() : true; }
-    catch (_) { backBtn.disabled = true; }
-    try { fwdBtn.disabled = (typeof wv.canGoForward === 'function') ? !wv.canGoForward() : true; }
-    catch (_) { fwdBtn.disabled = true; }
+    let back = false, fwd = false;
+    try { back = typeof wv.canGoBack === 'function' && wv.canGoBack(); } catch (_) {}
+    try { fwd = typeof wv.canGoForward === 'function' && wv.canGoForward(); } catch (_) {}
+    backBtn.hidden = !back;
+    fwdBtn.hidden = !fwd;
   };
 
   wv.addEventListener('did-navigate', updateNavButtons);
   wv.addEventListener('did-navigate-in-page', updateNavButtons);
   wv.addEventListener('dom-ready', updateNavButtons);
-  updateNavButtons(); // initial call
+  updateNavButtons();
 
-  const navBtn = mkBtn(ICONS.nav, '显示/隐藏 X 导航栏', () => {
-    col.hideNav = !navHiddenFor(col);
-    navBtn.classList.toggle('on', !col.hideNav);
-    saveColumns();
-    wv.reload();
+  secondary.append(backBtn, fwdBtn);
+
+  const moreBtn = mkBtn(ICONS.more, '更多', () => {
+    const i = columns.indexOf(col);
+    openPopMenu(moreBtn, [
+      { label: '显示 X 导航栏', icon: ICONS.nav, checked: !navHiddenFor(col), onClick: () => {
+        col.hideNav = !navHiddenFor(col);
+        saveColumns();
+        reloadWebview(wv, col);
+      } },
+      { label: '回到本列首页', icon: ICONS.home, onClick: () => { try { wv.loadURL(col.url); } catch (_) {} } },
+      { sep: true },
+      i > 0 ? { label: '左移', icon: ICONS.left, onClick: () => move(col, -1) } : null,
+      i < columns.length - 1 ? { label: '右移', icon: ICONS.right, onClick: () => move(col, 1) } : null,
+      { label: '编辑', icon: ICONS.edit, onClick: () => openDialog(columns.indexOf(col)) },
+      { label: '删除', icon: ICONS.trash, danger: true, onClick: () => removeCol(col) },
+    ], 'below');
   });
-  if (!navHiddenFor(col)) navBtn.classList.add('on');
 
-  secondary.append(
-    backBtn,
-    fwdBtn,
-    navBtn,
-    mkBtn(ICONS.left, '左移', () => move(col, -1)),
-    mkBtn(ICONS.right, '右移', () => move(col, 1)),
-    mkBtn(ICONS.edit, '编辑', () => openDialog(columns.indexOf(col))),
-    mkBtn(ICONS.close, '删除', () => removeCol(col)),
-  );
-
-  head.append(dot, title, secondary, mkBtn(ICONS.reload, '刷新', () => wv.reload()));
+  head.append(dot, title, secondary, mkBtn(ICONS.reload, '刷新', () => reloadWebview(wv, col)), moreBtn);
 
   const resizer = document.createElement('div');
   resizer.className = 'resizer';
@@ -685,6 +849,7 @@ function mkBtn(svg, tip, onClick) {
   b.className = 'icon-btn';
   b.innerHTML = svg;
   b.title = tip;
+  b.setAttribute('aria-label', tip);
   b.onclick = onClick;
   return b;
 }
@@ -709,6 +874,7 @@ function attachResize(handle, wrap, col) {
       document.removeEventListener('mouseup', onUp);
       col.width = Math.round(wrap.getBoundingClientRect().width);
       applyColumnZoom(wv, col.width);
+      fitted = false;
       saveColumns();
     };
     document.addEventListener('mousemove', onMove);
@@ -753,7 +919,8 @@ function setColumnTitle(col, title, manual) {
   const wrap = wrapForCol(col);
   if (wrap) { const t = wrap.querySelector('.col-head .title'); if (t && t.textContent !== title) t.textContent = title; }
   const nav = navItems.get(col);
-  if (nav && nav.label.textContent !== title) nav.label.textContent = title;
+  if (nav) { nav.label.textContent = shortLabel(col); nav.el.title = title; nav.dot.innerHTML = iconForCol(col); }
+  if (wrap) { const d = wrap.querySelector('.col-head .dot'); if (d) d.innerHTML = iconForCol(col); }
   saveColumns();
 }
 
@@ -765,42 +932,46 @@ function renderColNav() {
   columns.forEach((col, i) => {
     const item = document.createElement('div');
     item.className = 'colnav-item';
-    const grip = document.createElement('span');
-    grip.className = 'cn-grip';
-    grip.innerHTML = ICONS.grip;
-    grip.title = '拖动排序';
-    const dot = document.createElement('span'); dot.className = 'cn-dot';
+    item.setAttribute('role', 'tab');
+    const name = col.title || col.url;
+    item.title = name + (i < 9 ? '  ⌘' + (i + 1) : '');
+    item.setAttribute('aria-label', name);
+    const dot = document.createElement('span'); dot.className = 'cn-icon';
+    dot.innerHTML = iconForCol(col);
     const label = document.createElement('span'); label.className = 'cn-label';
-    label.textContent = col.title || col.url; label.title = '双击重命名';
-    const right = document.createElement('span'); right.className = 'cn-right';
-    const idx = document.createElement('span'); idx.className = 'cn-index';
-    idx.textContent = i < 9 ? String(i + 1) : '';
-    const del = document.createElement('button');
-    del.className = 'cn-del'; del.innerHTML = ICONS.close; del.title = '删除该列';
-    del.addEventListener('mousedown', (e) => e.stopPropagation());
-    del.addEventListener('click', (e) => { e.stopPropagation(); removeCol(col); });
-    right.append(idx, del);
-    item.append(grip, dot, label, right);
+    label.textContent = shortLabel(col);
+    item.append(dot, label);
     attachNavReorder(item, col);
     attachNavRename(label, col);
     navListEl.appendChild(item);
     navItems.set(col, { el: item, dot, label });
   });
-  const countEl = document.getElementById('navCount');
-  if (countEl) countEl.textContent = String(columns.length);
+  const add = document.createElement('button');
+  add.className = 'cn-add';
+  add.innerHTML = ICONS.plus;
+  add.title = '添加列';
+  add.setAttribute('aria-label', '添加列');
+  add.onclick = () => openDialog();
+  navListEl.appendChild(add);
   syncNav();
 }
 
 function syncNav() {
-  navItems.forEach((nav, col) => nav.el.classList.toggle('active', col === activeCol));
+  navItems.forEach((nav, col) => {
+    const wrap = wrapForCol(col);
+    const wv = wrap && wrap.querySelector('webview');
+    nav.el.classList.toggle('active', col === activeCol);
+    nav.el.classList.toggle('suspended', !!(lowPowerMode && wv && wv.dataset.loaded !== '1'));
+  });
 }
-function setActiveCol(col) { activeCol = col; syncNav(); }
+function setActiveCol(col) { activeCol = col; syncNav(); scheduleWebviewPowerUpdate(); }
 
 function jumpToColumn(col) {
   const wrap = wrapForCol(col);
   if (!wrap) return;
   setActiveCol(col);
   wrap.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  scheduleWebviewPowerUpdate(0);
   const wv = wrap.querySelector('webview');
   if (wv) { try { wv.focus(); } catch (_) {} }
 }
@@ -829,7 +1000,7 @@ function startInlineRename(el, col, restoreText) {
 function attachNavRename(labelEl, col) {
   labelEl.addEventListener('dblclick', (e) => {
     e.preventDefault(); e.stopPropagation();
-    startInlineRename(labelEl, col, () => col.title || col.url);
+    startInlineRename(labelEl, col, () => shortLabel(col));
   });
 }
 function attachHeadRename(titleEl, col) {
@@ -1017,7 +1188,7 @@ const DEFAULT_PRESETS = [
   { text: '主页 Home', url: 'https://x.com/home', title: '主页' },
   { text: 'AI 关注列表', url: 'https://x.com/i/lists/2062302318897611056', title: 'AI' },
   { text: '美股关注列表', url: 'https://x.com/i/lists/2059566674173743297', title: '美股' },
-  { text: '收藏 / 书签 Bookmarks', url: 'https://x.com/i/bookmarks', title: '收藏' },
+  { text: '收藏 / 书签 Bookmarks', url: 'https://x.com/i/bookmarks', title: '书签' },
   { text: '通知 Notifications', url: 'https://x.com/notifications', title: '通知' },
   { text: '私信 Messages', url: 'https://x.com/messages', title: '私信' },
   { text: '我的列表 Lists', url: 'https://x.com/i/lists', title: '我的列表' },
@@ -1178,7 +1349,7 @@ const resetSystemDefaultBtn = document.getElementById('resetSystemDefaultBtn');
 if (resetSystemDefaultBtn) {
   resetSystemDefaultBtn.onclick = () => {
     renderDefaultColsRows(DEFAULT_COLUMNS.map(c => ({ ...c })));
-    showToast('已载入系统推荐预设（主页 / AI / 美股 / 收藏）');
+    showToast('已载入系统推荐预设（主页 / AI / 美股 / 书签）');
   };
 }
 
@@ -1207,10 +1378,33 @@ if (defaultColsSaveBtn) {
 
 // ---- Boot ----
 buildRail();
-installFitColumnsAction();
-setNavCollapsed(navCollapsed); // sets class + width + collapse-button icon
-attachNavResize(document.getElementById('navResizer'));
+// Every launch opens the same fixed deck (主页 / AI / 美股 / 书签, or the
+// account's saved defaults), equal-split so fitCols columns fill the window.
+columns = defaultCols();
+getAccount().columns = columns;
+fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);
+saveColumns();
 render();
+activeCol = columns[0] || null;
+syncNav();
+
+let refitTimer = null;
+window.addEventListener('resize', () => {
+  if (!fitted) return;
+  clearTimeout(refitTimer);
+  refitTimer = setTimeout(() => fitColumnsToViewport(appConfig.fitCols), 120);
+});
+
+if (window.electronAPI && typeof window.electronAPI.onWindowFocusChanged === 'function') {
+  window.electronAPI.onWindowFocusChanged((focused) => {
+    windowFocused = focused;
+    scheduleWebviewPowerUpdate(focused ? 120 : 0);
+  });
+}
+document.addEventListener('visibilitychange', () => scheduleWebviewPowerUpdate(document.hidden ? 0 : 120));
+
+deck.addEventListener('scroll', () => scheduleWebviewPowerUpdate());
+window.addEventListener('resize', () => scheduleWebviewPowerUpdate());
 
 // Global support for mouse side back/forward buttons in the main window
 window.addEventListener('mousedown', (e) => {
@@ -1228,6 +1422,17 @@ window.addEventListener('mousedown', (e) => {
     }
   }
 });
+
+// Cmd/Ctrl+1..9 jumps to that column.
+window.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= 9 && columns[n - 1]) { e.preventDefault(); jumpToColumn(columns[n - 1]); }
+});
+
+if (isElectron && typeof window.electronAPI.onJumpColumn === 'function') {
+  window.electronAPI.onJumpColumn((n) => { if (columns[n - 1]) jumpToColumn(columns[n - 1]); });
+}
 
 // Ctrl+Plus / Ctrl+Minus / Ctrl+Zero: in-column text size only. Column count
 // and widths never move; each webview just re-applies width-zoom × textScale.

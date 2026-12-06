@@ -7,5 +7,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openAccountWindow: (id) => ipcRenderer.send('open-account-window', id),
   setActivePartition: (partition) => ipcRenderer.send('set-active-partition', partition),
   setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
-  onOpenImage: (cb) => ipcRenderer.on('open-image', (_e, src) => cb(src))
+  onOpenImage: (cb) => ipcRenderer.on('open-image', (_e, src) => cb(src)),
+  onJumpColumn: (cb) => ipcRenderer.on('jump-column', (_e, n) => cb(n)),
+  onWindowFocusChanged: (cb) => ipcRenderer.on('window-focus-changed', (_e, focused) => cb(!!focused))
 });

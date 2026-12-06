@@ -1,5 +1,5 @@
 (function (root) {
-  const DEFAULT_VISIBLE_COLUMNS = 4;
+  const DEFAULT_VISIBLE_COLUMNS = 3;
   const MIN_FITTED_COLUMN_WIDTH = 120;
   const ZOOM_BASE_COLUMN_WIDTH = 380;
   // Electron's accepted zoom-factor range.
