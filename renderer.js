@@ -32,6 +32,7 @@ const ICONS = {
   layers:  S('<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'),
   columns: S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>'),
   more:    S('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+  globe:   S('<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>'),
   check:   S('<polyline points="20 6 9 17 4 12"/>'),
   window:  S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>'),
   trash:   S('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'),
@@ -74,7 +75,8 @@ const LOW_POWER_MAX_LIVE = 2;
 const SUSPENDED_URL = 'about:blank';
 // Media guard injected into each column. One capture-phase 'play' listener on
 // the document (no MutationObserver, no polling). Modes:
-//   0 = normal, 1 = block autoplay (low-power), 2 = column off-screen: pause all.
+//   0 = normal, 1 = block autoplay (low-power, column off-screen, window hidden).
+// Video the user started themselves is never paused.
 const MEDIA_GUARD_JS = `
 (function(mode){
   var g = window.__xdeckGuard;
@@ -86,13 +88,13 @@ const MEDIA_GUARD_JS = `
     document.addEventListener('play', function(e) {
       var v = e.target;
       if (!g.mode || !(v instanceof HTMLMediaElement)) return;
-      if (g.mode === 1 && Date.now() - g.input < 1500) { v.__xdUser = true; return; }
-      if (g.mode === 2 || !v.__xdUser) v.pause();
+      if (Date.now() - g.input < 1500) { v.__xdUser = true; return; }
+      if (!v.__xdUser) v.pause();
     }, true);
   }
   g.mode = mode;
   if (mode) document.querySelectorAll('video').forEach(function(v) {
-    if (!v.paused && (mode === 2 || !v.__xdUser)) v.pause();
+    if (!v.paused && !v.__xdUser) v.pause();
   });
 })(__MODE__);
 `;
@@ -107,6 +109,7 @@ const DEFAULT_COLUMNS = [
   { title: 'AI', url: 'https://x.com/i/lists/2062302318897611056', manualTitle: true },
   { title: '美股', url: 'https://x.com/i/lists/2059566674173743297', manualTitle: true },
   { title: '搜索', url: 'https://x.com/explore', manualTitle: true },
+  { title: '数字游民', url: 'https://x.com/i/lists/2129474075710091447', manualTitle: true },
 ];
 
 function defaultCols(account) {
@@ -339,14 +342,26 @@ function deleteAccount() {
 // ---- Popover menu (rail "more", column "more", layout picker) ----
 // A transparent backdrop catches the outside click: clicks that land inside a
 // <webview> never reach this document, so a document listener can't close it.
+const MOTION_REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
+function cssMs(name) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return parseFloat(v) || 0;
+}
+// Close plays a short exit; a new menu opened meanwhile replaces it at once.
 function closePopMenu() {
   const bd = document.getElementById('popBackdrop');
-  if (bd) bd.remove();
+  if (!bd || bd.classList.contains('closing')) return;
+  bd.classList.add('closing');
+  bd.removeAttribute('id'); // the next open creates a fresh #popBackdrop
+  setTimeout(() => bd.remove(), Math.max(cssMs('--dur-fade-2'), cssMs('--dur-move-2')) + 20);
 }
 function openPopMenu(anchor, items, side = 'right') {
-  closePopMenu();
+  document.querySelectorAll('.pop-backdrop.closing').forEach((el) => el.remove());
+  const prev = document.getElementById('popBackdrop');
+  if (prev) prev.remove();
   const bd = document.createElement('div');
   bd.id = 'popBackdrop';
+  bd.className = 'pop-backdrop';
   bd.addEventListener('mousedown', (e) => { if (e.target === bd) closePopMenu(); });
   const menu = document.createElement('div');
   menu.className = 'pop-menu';
@@ -356,7 +371,7 @@ function openPopMenu(anchor, items, side = 'right') {
     if (it.sep) { const s = document.createElement('div'); s.className = 'pop-sep'; menu.appendChild(s); return; }
     if (it.header) { const h = document.createElement('div'); h.className = 'pop-head'; h.textContent = it.header; menu.appendChild(h); return; }
     const b = document.createElement('button');
-    b.className = 'pop-item' + (it.danger ? ' danger' : '') + (it.active ? ' active' : '');
+    b.className = 'pop-item tap' + (it.danger ? ' danger' : '') + (it.active ? ' active' : '');
     b.setAttribute('role', 'menuitem');
     b.innerHTML = '<span class="pop-ico">' + (it.icon || '') + '</span><span class="pop-label"></span><span class="pop-check">' + (it.checked ? ICONS.check : '') + '</span>';
     b.querySelector('.pop-label').textContent = it.label;
@@ -374,6 +389,10 @@ function openPopMenu(anchor, items, side = 'right') {
   top = Math.max(8, Math.min(window.innerHeight - mh - 8, top));
   menu.style.left = left + 'px';
   menu.style.top = top + 'px';
+  // Grow out of the anchor: origin is the corner nearest the button.
+  const ox = side === 'below' ? 'right' : 'left';
+  const oy = side === 'below' ? 'top' : (top + mh / 2 < r.top + r.height / 2 ? 'bottom' : 'top');
+  menu.style.setProperty('--origin', ox + ' ' + oy);
 }
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopMenu(); });
 window.addEventListener('blur', closePopMenu);
@@ -422,7 +441,10 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const btn = document.getElementById('themeBtn');
   if (btn) {
+    const changed = btn.dataset.theme && btn.dataset.theme !== theme;
+    btn.dataset.theme = theme;
     btn.innerHTML = theme === 'dark' ? ICONS.sun : ICONS.moon;
+    if (changed) btn.firstElementChild.classList.add('swap-in');
     btn.title = theme === 'dark' ? '切换浅色' : '切换深色';
     btn.setAttribute('aria-label', btn.title);
   }
@@ -447,7 +469,7 @@ function buildRail() {
   strip.id = 'fitStrip';
   FIT_COLS_CHOICES.forEach((n) => {
     const b = document.createElement('button');
-    b.className = 'fit-num';
+    b.className = 'fit-num tap';
     b.textContent = String(n);
     b.title = '一屏 ' + n + ' 列';
     b.setAttribute('aria-label', b.title);
@@ -455,6 +477,9 @@ function buildRail() {
     b.onclick = (e) => { e.stopPropagation(); applyFitCols(n); };
     strip.appendChild(b);
   });
+  const thumb = document.createElement('span');
+  thumb.className = 'fit-thumb';
+  strip.prepend(thumb);
   fitWrap.append(layoutBtn, strip);
   bottom.appendChild(fitWrap);
 
@@ -474,7 +499,7 @@ function buildRail() {
 
 function railBtn(svg, tip, onClick) {
   const b = document.createElement('button');
-  b.className = 'rail-btn';
+  b.className = 'rail-btn tap';
   b.innerHTML = svg;
   b.title = tip;
   b.setAttribute('aria-label', tip);
@@ -493,6 +518,7 @@ function iconForCol(col) {
   if (/\/(search|explore)\b/.test(url)) return ICONS.search;
   if (/\/grok\b/.test(url) || /\bAI\b/i.test(title)) return ICONS.sparkles;
   if (/股|stock|market|\$/i.test(title)) return ICONS.trend;
+  if (/游民|nomad|FIRE|退休/i.test(title)) return ICONS.globe;
   if (/\/lists\b/.test(url)) return ICONS.layers;
   return ICONS.user;
 }
@@ -521,9 +547,14 @@ function applyFitCols(n) {
 }
 function refreshFitStrip() {
   const cur = appConfig.fitCols || FIT_VISIBLE_COLUMNS;
-  document.querySelectorAll('#fitStrip .fit-num').forEach((el) => {
-    el.classList.toggle('active', Number(el.dataset.cols) === cur);
+  let idx = 0;
+  document.querySelectorAll('#fitStrip .fit-num').forEach((el, i) => {
+    const on = Number(el.dataset.cols) === cur;
+    el.classList.toggle('active', on);
+    if (on) idx = i;
   });
+  const thumb = document.querySelector('#fitStrip .fit-thumb');
+  if (thumb) thumb.style.transform = 'translateX(' + (idx * 34) + 'px)';
 }
 
 // ---- Proportional column zoom ----
@@ -628,14 +659,21 @@ function markWebviewSuspended(wv, suspended) {
 // 2 KB script into every column on every scroll/resize/focus tick).
 function applyMediaGuard(wv, mode) {
   if (!wv || wv.dataset.loaded !== '1' || !wv.__domReady) return;
-  if (wv.__guardMode === mode) return;
-  wv.__guardMode = mode;
-  try { wv.executeJavaScript(MEDIA_GUARD_JS.replace('__MODE__', String(mode))).catch(() => {}); } catch (_) {}
+  if (wv.__guardMode === mode || wv.__guardPending === mode) return;
+  wv.__guardPending = mode;
+  const done = (ok) => {
+    if (wv.__guardPending !== mode) return; // superseded by a newer request
+    wv.__guardPending = undefined;
+    wv.__guardMode = ok ? mode : undefined;  // failed → retried on the next update
+  };
+  try {
+    wv.executeJavaScript(MEDIA_GUARD_JS.replace('__MODE__', String(mode))).then(() => done(true), () => done(false));
+  } catch (_) { done(false); }
 }
 function guardModeFor(wv) {
   const wrap = wv.closest('.column');
-  if (document.hidden || (wrap && !isWrapOnScreen(wrap))) return 2;
-  return lowPowerMode ? 1 : 0;
+  if (lowPowerMode || document.hidden || (wrap && !isWrapOnScreen(wrap))) return 1;
+  return 0;
 }
 function isWrapOnScreen(wrap) {
   const d = deck.getBoundingClientRect();
@@ -657,7 +695,7 @@ function loadWebview(wv, col, delay = 0) {
     if (!wv.isConnected) return;
     wv.dataset.loaded = '1';
     markWebviewSuspended(wv, false);
-    wv.setAttribute('src', url);
+    wv.setAttribute('src', wv.dataset.url || url); // may have been edited while queued
     syncNav();
   }, delay);
 }
@@ -776,6 +814,7 @@ function buildColumn(col) {
     wv.__domReady = true;
     wv.__zoom = undefined;      // new document: zoom + guard must be re-applied
     wv.__guardMode = undefined;
+    wv.__guardPending = undefined;
     applyColumnZoom(wv, col.width || DEFAULT_WIDTH);
     applyMediaGuard(wv, guardModeFor(wv));
   });
@@ -858,7 +897,7 @@ function buildColumn(col) {
 
 function mkBtn(svg, tip, onClick) {
   const b = document.createElement('button');
-  b.className = 'icon-btn';
+  b.className = 'icon-btn tap';
   b.innerHTML = svg;
   b.title = tip;
   b.setAttribute('aria-label', tip);
@@ -908,8 +947,32 @@ function move(col, dir) {
   else deck.insertBefore(nodes[idx], nodes[j]);
   renderColNav();
 }
-function removeCol(col) { columns.splice(columns.indexOf(col), 1); saveColumns(); render(); }
-function addColumn(col) { columns.push({ width: DEFAULT_WIDTH, ...col }); saveColumns(); render(); }
+// Add/remove touch only the affected column. A full render() would tear
+// down and reload every webview (4 X pages) for a one-column change.
+function removeCol(col) {
+  const i = columns.indexOf(col);
+  if (i < 0) return;
+  columns.splice(i, 1);
+  const wrap = wrapForCol(col);
+  if (wrap) wrap.remove();
+  saveColumns();
+  renderColNav();
+  scheduleWebviewPowerUpdate(0);
+}
+function addColumn(col) {
+  const c = { width: DEFAULT_WIDTH, ...col };
+  if (fitted) {
+    const others = columns[0];
+    c.width = (others && others.width) || c.width;
+  }
+  columns.push(c);
+  deck.appendChild(buildColumn(c));
+  saveColumns();
+  renderColNav();
+  updateColumnStyles();
+  scheduleWebviewPowerUpdate(0);
+  jumpToColumn(c);
+}
 
 // ---- Column sidebar (list: click to jump, double-click rename, drag reorder) ----
 const navListEl = document.getElementById('navList');
@@ -936,11 +999,63 @@ function setColumnTitle(col, title, manual) {
   saveColumns();
 }
 
+function navIndicator() {
+  let el = document.getElementById('navIndicator');
+  if (!el) {
+    el = document.createElement('span');
+    el.id = 'navIndicator';
+    el.classList.add('instant'); // first placement must not slide in from the top
+    navListEl.prepend(el);
+  }
+  return el;
+}
+
+// FLIP: elements that changed position animate from where they were (First)
+// to where they are (Last) via transform only. Reading rects that include an
+// in-flight transform makes a re-trigger continue from the current spot.
+function flipFrom(firstTops, entries) {
+  if (MOTION_REDUCED.matches) return;
+  // all reads first (one layout), then all writes, then one reflow
+  const moves = [];
+  entries.forEach(([key, el]) => {
+    const before = firstTops.get(key);
+    if (before === undefined) return;
+    const dy = before - el.getBoundingClientRect().top;
+    if (dy) moves.push([el, dy]);
+  });
+  if (!moves.length) return;
+  moves.forEach(([el, dy]) => { el.style.transition = 'none'; el.style.transform = 'translateY(' + dy + 'px)'; });
+  navListEl.getBoundingClientRect();
+  moves.forEach(([el]) => { el.style.transition = 'transform var(--dur-move-3) var(--ease-spring)'; el.style.transform = ''; });
+}
+// Reorder the existing rail tiles to match `columns` (no rebuild), animated.
+function reorderNavTiles() {
+  const firstTops = new Map();
+  navItems.forEach((n, c) => firstTops.set(c, n.el.getBoundingClientRect().top));
+  const add = navListEl.querySelector('.cn-add');
+  columns.forEach((c, i) => {
+    const n = navItems.get(c);
+    if (!n) return;
+    navListEl.insertBefore(n.el, add);
+    n.el.title = (c.title || c.url) + (i < 9 ? '  ⌘' + (i + 1) : '');
+  });
+  flipFrom(firstTops, [...navItems].map(([c, n]) => [c, n.el]));
+  syncNav();
+}
+function reorderDeck() {
+  const byCol = new Map();
+  for (const child of deck.children) byCol.set(child.__col, child);
+  columns.forEach((c) => { const w = byCol.get(c); if (w) deck.appendChild(w); });
+}
+
 function renderColNav() {
   if (!navListEl) return;
   if (activeCol && !columns.includes(activeCol)) activeCol = null;
+  const firstTops = new Map();
+  navItems.forEach((n, c) => firstTops.set(c, n.el.getBoundingClientRect().top));
   navItems.clear();
-  navListEl.innerHTML = '';
+  const ind = navIndicator();
+  navListEl.querySelectorAll('.colnav-item, .cn-add').forEach((el) => el.remove());
   columns.forEach((col, i) => {
     const item = document.createElement('div');
     item.className = 'colnav-item';
@@ -948,7 +1063,7 @@ function renderColNav() {
     const name = col.title || col.url;
     item.title = name + (i < 9 ? '  ⌘' + (i + 1) : '');
     item.setAttribute('aria-label', name);
-    const dot = document.createElement('span'); dot.className = 'cn-icon';
+    const dot = document.createElement('span'); dot.className = 'cn-icon tap';
     dot.innerHTML = iconForCol(col);
     item.append(dot);
     attachNavReorder(item, col);
@@ -956,22 +1071,34 @@ function renderColNav() {
     navItems.set(col, { el: item, dot });
   });
   const add = document.createElement('button');
-  add.className = 'cn-add';
+  add.className = 'cn-add tap';
   add.innerHTML = ICONS.plus;
   add.title = '添加列';
   add.setAttribute('aria-label', '添加列');
   add.onclick = () => openDialog();
   navListEl.appendChild(add);
+  if (firstTops.size) flipFrom(firstTops, [...navItems].map(([c, n]) => [c, n.el]));
   syncNav();
+  if (ind.classList.contains('instant')) requestAnimationFrame(() => ind.classList.remove('instant'));
 }
 
 function syncNav() {
+  let activeEl = null;
   navItems.forEach((nav, col) => {
     const wrap = wrapForCol(col);
     const wv = wrap && wrap.querySelector('webview');
-    nav.el.classList.toggle('active', col === activeCol);
-    nav.el.classList.toggle('suspended', !!(lowPowerMode && wv && wv.dataset.loaded !== '1'));
+    const on = col === activeCol;
+    if (on) activeEl = nav.el;
+    if (nav.el.classList.contains('active') !== on) nav.el.classList.toggle('active', on);
+    const sus = !!(lowPowerMode && wv && wv.dataset.loaded !== '1');
+    if (nav.el.classList.contains('suspended') !== sus) nav.el.classList.toggle('suspended', sus);
   });
+  const ind = document.getElementById('navIndicator');
+  if (!ind) return;
+  ind.classList.toggle('on', !!activeEl);
+  // offsetTop is layout position (ignores an in-flight FLIP transform), so the
+  // pill targets the tile's final slot and springs there alongside it.
+  if (activeEl) ind.style.transform = 'translateY(' + activeEl.offsetTop + 'px)';
 }
 function setActiveCol(col) { activeCol = col; syncNav(); scheduleWebviewPowerUpdate(); }
 
@@ -979,12 +1106,12 @@ function jumpToColumn(col) {
   const wrap = wrapForCol(col);
   if (!wrap) return;
   setActiveCol(col);
-  wrap.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  wrap.scrollIntoView({ behavior: MOTION_REDUCED.matches ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
   wrap.classList.remove('flash');
   void wrap.offsetWidth; // restart the animation on repeated clicks
   wrap.classList.add('flash');
   clearTimeout(wrap.__flashT);
-  wrap.__flashT = setTimeout(() => wrap.classList.remove('flash'), 700);
+  wrap.__flashT = setTimeout(() => wrap.classList.remove('flash'), cssMs('--dur-flash') + 50);
   scheduleWebviewPowerUpdate(0);
   const wv = wrap.querySelector('webview');
   if (wv) { try { wv.focus(); } catch (_) {} }
@@ -1041,8 +1168,8 @@ function attachNavReorder(item, col) {
       if (from < 0 || to < 0 || from === to) return;
       columns.splice(from, 1); columns.splice(to, 0, col);
       // Reflow the deck to match the array — appendChild moves live webviews.
-      columns.forEach((c) => { const w = wrapForCol(c); if (w) deck.appendChild(w); });
-      renderColNav();
+      reorderDeck();
+      reorderNavTiles();
       const fresh = navItems.get(col);
       if (fresh) fresh.el.classList.add('cn-dragging');
     };
@@ -1074,7 +1201,7 @@ function ensureLightbox() {
   lightboxEl = document.createElement('div');
   lightboxEl.id = 'lightbox';
   lightboxEl.tabIndex = -1; // focusable, so Esc works even after clicking in a webview
-  lightboxEl.innerHTML = '<img alt="" /><button class="lb-close" title="关闭 (Esc)">' + ICONS.close + '</button>';
+  lightboxEl.innerHTML = '<img alt="" /><button class="lb-close tap" title="关闭 (Esc)" aria-label="关闭">' + ICONS.close + '</button>';
   document.body.appendChild(lightboxEl);
   const img = lightboxEl.querySelector('img');
   lightboxEl.addEventListener('click', (e) => {
@@ -1088,6 +1215,7 @@ function ensureLightbox() {
 }
 function openLightbox(src) {
   const lb = ensureLightbox();
+  clearTimeout(lb.__t);
   lb.querySelector('img').src = hiResImageURL(src);
   lb.classList.add('open');
   lb.classList.remove('zoomed');
@@ -1096,7 +1224,10 @@ function openLightbox(src) {
 function closeLightbox() {
   if (!lightboxEl) return;
   lightboxEl.classList.remove('open', 'zoomed');
-  lightboxEl.querySelector('img').removeAttribute('src');
+  clearTimeout(lightboxEl.__t);
+  lightboxEl.__t = setTimeout(() => {
+    if (!lightboxEl.classList.contains('open')) lightboxEl.querySelector('img').removeAttribute('src');
+  }, cssMs('--dur-fade-3') + 30);
 }
 // Right-click "全屏查看图片" in any column lands here via the main process.
 if (isElectron && window.electronAPI.onOpenImage) {
@@ -1130,7 +1261,9 @@ function openDialog(idx) {
     if (editIndex !== null) {
       const wrap = wrapForCol(columns[editIndex]);
       const wv = wrap ? wrap.querySelector('webview') : null;
-      const curUrl = wv ? wv.getURL() : null;
+      // getURL throws until the webview is dom-ready (queued or suspended column)
+      let curUrl = null;
+      try { curUrl = wv && wv.__domReady ? wv.getURL() : null; } catch (_) {}
       if (curUrl && /^https?:/.test(curUrl) && curUrl !== columns[editIndex].url) {
         useCurrentUrlBtn.style.display = 'inline-flex';
         useCurrentUrlBtn.onclick = () => {
@@ -1155,9 +1288,18 @@ document.getElementById('dlgSave').onclick = () => {
   const title = titleInput.value.trim() || url;
   if (editIndex === null) addColumn({ title, url, manualTitle: true });
   else {
-    columns[editIndex] = { ...columns[editIndex], title, url, manualTitle: true };
-    saveColumns();
-    render();
+    // Mutate in place (the DOM keeps a ref to this object) and reload only
+    // this column if its URL changed.
+    const col = columns[editIndex];
+    const urlChanged = col.url !== url;
+    col.url = url;
+    setColumnTitle(col, title, true);
+    const wrap = wrapForCol(col);
+    const wv = wrap && wrap.querySelector('webview');
+    if (wv && urlChanged) {
+      wv.dataset.url = url;
+      if (wv.dataset.loaded === '1') { try { wv.loadURL(url); } catch (_) {} }
+    }
   }
   dlg.close();
 };
@@ -1196,6 +1338,7 @@ const DEFAULT_PRESETS = [
   { text: '美股关注列表', url: 'https://x.com/i/lists/2059566674173743297', title: '美股' },
   { text: '收藏 / 书签 Bookmarks', url: 'https://x.com/i/bookmarks', title: '书签' },
   { text: '搜索 Search', url: 'https://x.com/explore', title: '搜索' },
+  { text: '数字游民列表', url: 'https://x.com/i/lists/2129474075710091447', title: '数字游民' },
   { text: '通知 Notifications', url: 'https://x.com/notifications', title: '通知' },
   { text: '私信 Messages', url: 'https://x.com/messages', title: '私信' },
   { text: '我的列表 Lists', url: 'https://x.com/i/lists', title: '我的列表' },

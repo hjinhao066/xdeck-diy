@@ -11,7 +11,7 @@ assert.ok(match, 'DEFAULT_COLUMNS should be defined in renderer.js');
 
 // Parse DEFAULT_COLUMNS safely
 const defaultCols = eval(match[1]);
-assert.equal(defaultCols.length, 4, 'Should have exactly 4 default columns');
+assert.equal(defaultCols.length, 5, 'Should have exactly 5 default columns');
 
 assert.equal(defaultCols[0].title, '主页');
 assert.equal(defaultCols[0].url, 'https://x.com/home');
@@ -24,5 +24,8 @@ assert.equal(defaultCols[2].url, 'https://x.com/i/lists/2059566674173743297');
 
 assert.equal(defaultCols[3].title, '搜索');
 assert.equal(defaultCols[3].url, 'https://x.com/explore');
+
+assert.equal(defaultCols[4].title, '数字游民');
+assert.equal(defaultCols[4].url, 'https://x.com/i/lists/2129474075710091447');
 
 console.log('default-columns tests passed');

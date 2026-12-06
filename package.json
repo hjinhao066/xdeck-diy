@@ -1,6 +1,6 @@
 {
   "name": "xdeck-diy",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "DIY multi-column X (Twitter) deck - TweetDeck/X Pro alternative for Win & Mac",
   "main": "main.js",
   "scripts": {
@@ -36,6 +36,11 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
-    }
+    },
+    "electronLanguages": [
+      "zh_CN",
+      "en"
+    ],
+    "afterPack": "build/after-pack.js"
   }
 }
