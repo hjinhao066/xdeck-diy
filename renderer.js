@@ -122,7 +122,7 @@ const DEFAULT_COLUMNS = [
   { title: '主页', url: 'https://x.com/home', manualTitle: true },
   { title: 'AI', url: 'https://x.com/i/lists/2062302318897611056', manualTitle: true },
   { title: '美股', url: 'https://x.com/i/lists/2059566674173743297', manualTitle: true },
-  { title: '书签', url: 'https://x.com/i/bookmarks', manualTitle: true },
+  { title: '搜索', url: 'https://x.com/explore', manualTitle: true },
 ];
 
 function defaultCols(account) {
@@ -1189,6 +1189,7 @@ const DEFAULT_PRESETS = [
   { text: 'AI 关注列表', url: 'https://x.com/i/lists/2062302318897611056', title: 'AI' },
   { text: '美股关注列表', url: 'https://x.com/i/lists/2059566674173743297', title: '美股' },
   { text: '收藏 / 书签 Bookmarks', url: 'https://x.com/i/bookmarks', title: '书签' },
+  { text: '搜索 Search', url: 'https://x.com/explore', title: '搜索' },
   { text: '通知 Notifications', url: 'https://x.com/notifications', title: '通知' },
   { text: '私信 Messages', url: 'https://x.com/messages', title: '私信' },
   { text: '我的列表 Lists', url: 'https://x.com/i/lists', title: '我的列表' },
@@ -1349,7 +1350,7 @@ const resetSystemDefaultBtn = document.getElementById('resetSystemDefaultBtn');
 if (resetSystemDefaultBtn) {
   resetSystemDefaultBtn.onclick = () => {
     renderDefaultColsRows(DEFAULT_COLUMNS.map(c => ({ ...c })));
-    showToast('已载入系统推荐预设（主页 / AI / 美股 / 书签）');
+    showToast('已载入系统推荐预设（主页 / AI / 美股 / 搜索）');
   };
 }
 
