@@ -32,6 +32,7 @@ const ICONS = {
   layers:  S('<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'),
   columns: S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>'),
   more:    S('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+  palm:    S('<path d="M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4"/><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3"/><path d="M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35"/><path d="M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14"/>'),
   globe:   S('<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>'),
   check:   S('<polyline points="20 6 9 17 4 12"/>'),
   window:  S('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>'),
@@ -108,8 +109,8 @@ const DEFAULT_COLUMNS = [
   { title: '主页', url: 'https://x.com/home', manualTitle: true },
   { title: 'AI', url: 'https://x.com/i/lists/2062302318897611056', manualTitle: true },
   { title: '美股', url: 'https://x.com/i/lists/2059566674173743297', manualTitle: true },
-  { title: '搜索', url: 'https://x.com/explore', manualTitle: true },
   { title: '数字游民', url: 'https://x.com/i/lists/2129474075710091447', manualTitle: true },
+  { title: '搜索', url: 'https://x.com/explore', manualTitle: true },
 ];
 
 function defaultCols(account) {
@@ -229,6 +230,20 @@ function showToast(msg) {
   toast.classList.add('show');
   clearTimeout(toast.__timer);
   toast.__timer = setTimeout(() => toast.classList.remove('show'), 2500);
+}
+
+// Reordering columns by hand also reorders the launch defaults, so the order
+// survives a restart. Only default columns move; extra columns added this
+// session don't become defaults.
+function syncDefaultOrder() {
+  const acc = getAccount();
+  const base = defaultCols(acc);
+  const pos = new Map(columns.map((c, i) => [c.url, i]));
+  const slots = [], inDeck = [];
+  base.forEach((c, i) => { if (pos.has(c.url)) { slots.push(i); inDeck.push(c); } });
+  inDeck.sort((a, b) => pos.get(a.url) - pos.get(b.url));
+  slots.forEach((s, k) => { base[s] = inDeck[k]; });
+  acc.defaultColumns = base;
 }
 
 function setCurAsDefaultAndNotify() {
@@ -534,7 +549,7 @@ function iconForCol(col) {
   if (/\/(search|explore)\b/.test(url)) return ICONS.search;
   if (/\/grok\b/.test(url) || /\bAI\b/i.test(title)) return ICONS.sparkles;
   if (/股|stock|market|\$/i.test(title)) return ICONS.trend;
-  if (/游民|nomad|FIRE|退休/i.test(title)) return ICONS.globe;
+  if (/游民|nomad|FIRE|退休/i.test(title)) return ICONS.palm;
   if (/\/lists\b/.test(url)) return ICONS.layers;
   return ICONS.user;
 }
@@ -626,9 +641,9 @@ function render() {
 function updateColumnStyles() {
   deck.style.overflowX = 'auto';
   
-  const cols = deck.querySelectorAll('.column');
-  cols.forEach((wrap, i) => {
-    const col = columns[i];
+  syncDeckOrder();
+  deck.querySelectorAll('.column').forEach((wrap) => {
+    const col = wrap.__col; // DOM order != columns order (see syncDeckOrder)
     if (!col) return;
     wrap.style.flex = '0 0 auto';
     wrap.style.width = `${col.width || DEFAULT_WIDTH}px`;
@@ -955,12 +970,9 @@ function move(col, dir) {
   const j = idx + dir;
   if (j < 0 || j >= columns.length) return;
   [columns[idx], columns[j]] = [columns[j], columns[idx]];
+  syncDefaultOrder();
   saveColumns();
-  // Reorder the DOM nodes only — keep the live webviews so the column
-  // doesn't reload (which previously reset it back to its home URL).
-  const nodes = deck.children;
-  if (dir === 1) deck.insertBefore(nodes[j], nodes[idx]);
-  else deck.insertBefore(nodes[idx], nodes[j]);
+  syncDeckOrder();
   renderColNav();
 }
 // Add/remove touch only the affected column. A full render() would tear
@@ -971,6 +983,7 @@ function removeCol(col) {
   columns.splice(i, 1);
   const wrap = wrapForCol(col);
   if (wrap) wrap.remove();
+  syncDeckOrder();
   saveColumns();
   renderColNav();
   scheduleWebviewPowerUpdate(0);
@@ -1058,11 +1071,15 @@ function reorderNavTiles() {
   flipFrom(firstTops, [...navItems].map(([c, n]) => [c, n.el]));
   syncNav();
 }
-function reorderDeck() {
-  const byCol = new Map();
-  for (const child of deck.children) byCol.set(child.__col, child);
-  columns.forEach((c) => { const w = byCol.get(c); if (w) deck.appendChild(w); });
+// Columns are reordered visually with CSS `order`, never by moving nodes:
+// re-inserting a <webview> into the DOM reloads its X page.
+function syncDeckOrder() {
+  for (const child of deck.children) {
+    const i = columns.indexOf(child.__col);
+    if (i >= 0) child.style.order = String(i);
+  }
 }
+function reorderDeck() { syncDeckOrder(); }
 
 function renderColNav() {
   if (!navListEl) return;
@@ -1174,11 +1191,14 @@ function attachNavReorder(item, col) {
         if (Math.abs(ev.clientX - startX) < 4 && Math.abs(ev.clientY - startY) < 4) return;
         dragging = true; document.body.classList.add('reordering');
       }
-      const overEl = document.elementFromPoint(ev.clientX, ev.clientY);
-      const overItem = overEl && overEl.closest('.colnav-item');
-      if (!overItem) return;
+      // Hit-test against layout slots (offsetTop ignores the FLIP transform).
+      // elementFromPoint saw a just-swapped tile still sliding through its old
+      // spot under the pointer and swapped it straight back.
+      const lr = navListEl.getBoundingClientRect();
+      if (ev.clientX < lr.left || ev.clientX > lr.right) return;
+      const y = ev.clientY - lr.top + navListEl.scrollTop;
       let overCol = null;
-      navItems.forEach((n, c) => { if (n.el === overItem) overCol = c; });
+      navItems.forEach((n, c) => { const t = n.el.offsetTop; if (y >= t && y < t + n.el.offsetHeight) overCol = c; });
       if (!overCol || overCol === col) return;
       const from = columns.indexOf(col), to = columns.indexOf(overCol);
       if (from < 0 || to < 0 || from === to) return;
@@ -1193,7 +1213,7 @@ function attachNavReorder(item, col) {
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       document.body.classList.remove('reordering');
-      if (dragging) { const fresh = navItems.get(col); if (fresh) fresh.el.classList.remove('cn-dragging'); saveColumns(); }
+      if (dragging) { const fresh = navItems.get(col); if (fresh) fresh.el.classList.remove('cn-dragging'); syncDefaultOrder(); saveColumns(); }
       else jumpToColumn(col); // it was a click, not a drag
     };
     document.addEventListener('mousemove', onMove);
@@ -1544,8 +1564,8 @@ if (defaultColsSaveBtn) {
 
 // ---- Boot ----
 buildRail();
-// Every launch opens the same fixed deck (主页 / AI / 美股 / 书签, or the
-// account's saved defaults), equal-split so fitCols columns fill the window.
+// Every launch opens the same fixed deck (主页 / AI / 美股 / 数字游民 / 搜索, or
+// the account's saved defaults, which a drag in the rail reorders), equal-split so fitCols columns fill the window.
 columns = defaultCols();
 getAccount().columns = columns;
 fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);

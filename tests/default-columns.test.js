@@ -22,10 +22,10 @@ assert.equal(defaultCols[1].url, 'https://x.com/i/lists/2062302318897611056');
 assert.equal(defaultCols[2].title, '美股');
 assert.equal(defaultCols[2].url, 'https://x.com/i/lists/2059566674173743297');
 
-assert.equal(defaultCols[3].title, '搜索');
-assert.equal(defaultCols[3].url, 'https://x.com/explore');
+assert.equal(defaultCols[3].title, '数字游民');
+assert.equal(defaultCols[3].url, 'https://x.com/i/lists/2129474075710091447');
 
-assert.equal(defaultCols[4].title, '数字游民');
-assert.equal(defaultCols[4].url, 'https://x.com/i/lists/2129474075710091447');
+assert.equal(defaultCols[4].title, '搜索');
+assert.equal(defaultCols[4].url, 'https://x.com/explore');
 
 console.log('default-columns tests passed');
