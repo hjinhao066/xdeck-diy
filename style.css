@@ -225,8 +225,10 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 }
 /* invisible bridge so the pointer can cross the gap without closing it */
 .fit-strip::after { content: ""; position: absolute; right: 100%; top: 0; width: 10px; height: 100%; }
-.fit-wrap:hover .fit-strip,
-.fit-wrap:focus-within .fit-strip {
+/* keyboard: only Tab focus (focus-visible) opens it, not a mouse click.
+   .picked closes it right after a choice until the pointer leaves. */
+.fit-wrap:not(.picked):hover .fit-strip,
+.fit-wrap:has(:focus-visible) .fit-strip {
   opacity: 1; pointer-events: auto;
   transform: translate(6px, -50%);
   transition: opacity var(--dur-fade-2) var(--ease-out), transform var(--dur-move-3) var(--ease-spring);

@@ -474,13 +474,29 @@ function buildRail() {
     b.title = '一屏 ' + n + ' 列';
     b.setAttribute('aria-label', b.title);
     b.dataset.cols = String(n);
-    b.onclick = (e) => { e.stopPropagation(); applyFitCols(n); };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      applyFitCols(n);
+      // Close right after choosing: keyboard users keep focus (Enter/Space
+      // has detail 0), a mouse click drops it; .picked holds it shut until
+      // the pointer leaves the button area.
+      if (e.detail > 0) b.blur();
+      fitWrap.classList.add('picked');
+    };
     strip.appendChild(b);
   });
   const thumb = document.createElement('span');
   thumb.className = 'fit-thumb';
   strip.prepend(thumb);
   fitWrap.append(layoutBtn, strip);
+  // Leaving straight into a column (a webview) may not deliver mouseleave to the
+  // host, so any pointer movement on the host outside the picker also re-arms it.
+  const unpick = () => fitWrap.classList.remove('picked');
+  fitWrap.addEventListener('mouseleave', unpick);
+  document.addEventListener('pointerover', (e) => {
+    if (fitWrap.classList.contains('picked') && !fitWrap.contains(e.target)) unpick();
+  }, { passive: true });
+  window.addEventListener('blur', unpick);
   bottom.appendChild(fitWrap);
 
   const themeBtn = railBtn(ICONS.moon, '切换主题', () => {
