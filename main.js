@@ -76,6 +76,39 @@ function partitionFor(accountId) {
   return (!accountId || accountId === 'default') ? 'persist:x' : 'persist:x-' + accountId;
 }
 
+// Popups (target=_blank links, window.open) from a column: links to other
+// sites open in the system default browser. Only X's own pages and the sign-in
+// providers X uses stay in an in-app window, since they need this account's
+// session (cookies) to work.
+const IN_APP_POPUP_HOSTS = [
+  'x.com', 'twitter.com',
+  'accounts.google.com', 'appleid.apple.com',
+];
+function keepPopupInApp(rawUrl) {
+  let u;
+  try { u = new URL(rawUrl); } catch (_) { return false; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+  const h = u.hostname.toLowerCase();
+  return IN_APP_POPUP_HOSTS.some(d => h === d || h.endsWith('.' + d));
+}
+function openOutside(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (['https:', 'http:', 'mailto:'].includes(u.protocol)) shell.openExternal(rawUrl).catch(() => {});
+  } catch (_) {}
+}
+
+// Cmd/Ctrl + Plus / Minus / Zero anywhere in a deck window (the deck page or
+// any column page) is the column text size: forward it to the deck page and
+// keep Chromium's own page zoom (and the default View menu zoom) out of it.
+function textSizeKey(input) {
+  if (input.type !== 'keyDown' || input.alt || !(input.meta || input.control)) return null;
+  if (input.key === '=' || input.key === '+') return 'up';
+  if (input.key === '-' || input.key === '_') return 'down';
+  if (input.key === '0' && !input.shift) return 'reset';
+  return null;
+}
+
 // One deck window, bound to a single account. Open several for several accounts —
 // they run independent sessions and don't interfere.
 function createWindow(accountId = 'default') {
@@ -101,6 +134,12 @@ function createWindow(accountId = 'default') {
   });
 
   win.__partition = partition; // updated when the window switches account
+  win.webContents.on('before-input-event', (ev, input) => {
+    const k = textSizeKey(input);
+    if (!k) return;
+    ev.preventDefault();
+    win.webContents.send('text-size', k);
+  });
   win.loadFile('index.html', { query: { account: accountId } });
   win.on('focus', () => win.webContents.send('window-focus-changed', true));
   win.on('blur', () => win.webContents.send('window-focus-changed', false));
@@ -215,9 +254,28 @@ if (!gotTheLock) {
     if (contents.getType() !== 'webview') return;
     try { contents.session.setUserAgent(CHROME_UA); } catch (_) {}
     contents.on('context-menu', (_ev, params) => popupContextMenu(contents, params));
+    contents.setWindowOpenHandler(({ url }) => {
+      if (!keepPopupInApp(url)) { openOutside(url); return { action: 'deny' }; }
+      const host = contents.hostWebContents;
+      const win = host && BrowserWindow.fromWebContents(host);
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 620,
+          height: 700,
+          webPreferences: { partition: (win && win.__partition) || 'persist:x' },
+        },
+      };
+    });
     contents.on('dom-ready', () => contents.executeJavaScript(WEBVIEW_NAV_JS).catch(() => {}));
     // Cmd/Ctrl+1..9 while a column has focus: let the deck jump columns.
     contents.on('before-input-event', (ev, input) => {
+      const k = textSizeKey(input);
+      if (k && contents.hostWebContents) {
+        ev.preventDefault();
+        contents.hostWebContents.send('text-size', k);
+        return;
+      }
       if (input.type !== 'keyDown' || input.alt || input.shift || !(input.meta || input.control)) return;
       if (!/^[1-9]$/.test(input.key)) return;
       const host = contents.hostWebContents;

@@ -8,6 +8,7 @@ const ICONS = {
   right:   S('<polyline points="9 18 15 12 9 6"/>'),
   back:    S('<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>'),
   forward: S('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>'),
+  minus:   S('<line x1="5" y1="12" x2="19" y2="12"/>'),
   reload:  S('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'),
   edit:    S('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
   close:   S('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
@@ -68,7 +69,6 @@ const MAX_WIDTH = 900;
 const FIT_VISIBLE_COLUMNS = window.XDeckLayout.DEFAULT_VISIBLE_COLUMNS;
 const FIT_MIN_WIDTH = window.XDeckLayout.MIN_FITTED_COLUMN_WIDTH;
 const FIT_COLS_CHOICES = [2, 3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
-const ZOOM_BASE_WIDTH = window.XDeckLayout.ZOOM_BASE_COLUMN_WIDTH;
 const LOW_POWER_KEY = 'xdeck.lowPower.v1';
 const LOW_POWER_RADIUS = 1; // current column plus one neighbor on each side
 const LOW_POWER_MIN_LIVE = 2;
@@ -111,7 +111,25 @@ const DEFAULT_COLUMNS = [
   { title: '美股', url: 'https://x.com/i/lists/2059566674173743297', manualTitle: true },
   { title: '数字游民', url: 'https://x.com/i/lists/2129474075710091447', manualTitle: true },
   { title: '搜索', url: 'https://x.com/explore', manualTitle: true },
+  { title: '书签', url: 'https://x.com/i/bookmarks', manualTitle: true },
 ];
+// Bumped when a column is added to DEFAULT_COLUMNS, so accounts with their own
+// saved default order get it once (and keep it removed if the user drops it).
+const DEFAULTS_VERSION = 2;
+const BOOKMARKS_COL = DEFAULT_COLUMNS[DEFAULT_COLUMNS.length - 1];
+
+// v2: 书签 (bookmarks) goes right after 搜索 (or at the end if there is no 搜索).
+function upgradeSavedDefaults(acc) {
+  if (!acc || (acc.defaultsVersion || 0) >= DEFAULTS_VERSION) return false;
+  acc.defaultsVersion = DEFAULTS_VERSION;
+  const list = acc.defaultColumns;
+  if (!Array.isArray(list) || !list.length) return true; // built-in list already has it
+  if (list.some(c => /\/i\/bookmarks\b/.test(c.url || ''))) return true;
+  const at = list.findIndex(c => /\/explore\b/.test(c.url || ''));
+  list.splice(at >= 0 ? at + 1 : list.length, 0, { width: DEFAULT_WIDTH, ...BOOKMARKS_COL });
+  acc.defaultColumnsRev = Date.now(); // newest edit wins across windows (main.js)
+  return true;
+}
 
 function defaultCols(account) {
   let acc = account;
@@ -156,7 +174,9 @@ function normalizeConfig(saved) {
         ? a.defaultColumns.map(c => ({ width: DEFAULT_WIDTH, ...c }))
         : undefined,
       defaultColumnsRev: a.defaultColumnsRev || 0,
+      defaultsVersion: a.defaultsVersion || 0,
     }));
+    appConfig.accounts.forEach(upgradeSavedDefaults);
   } else if (Array.isArray(saved.columns)) {
     // migrate the old single-account config into the accounts model
     appConfig.accounts = [{
@@ -437,11 +457,15 @@ function openPopMenu(anchor, items, side = 'right') {
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopMenu(); });
 window.addEventListener('blur', closePopMenu);
 
+const MOD_KEY = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl ';
 function openRailMenu(anchor) {
   const items = [
     { label: '添加 X 列表', icon: ICONS.list, onClick: openListDialog },
-    { label: '刷新全部列', icon: ICONS.reload, onClick: refreshLiveWebviews },
     { label: '低电量模式', icon: ICONS.battery, checked: lowPowerMode, onClick: toggleLowPower },
+    { sep: true },
+    { header: '字号 ' + Math.round(textScale * 100) + '%' },
+    { label: '放大字号  ' + MOD_KEY + '+', icon: ICONS.plus, onClick: () => setTextScale(textScale + 0.1) },
+    { label: '缩小字号  ' + MOD_KEY + '−', icon: ICONS.minus, onClick: () => setTextScale(textScale - 0.1) },
     { sep: true },
     { label: '默认打开设置', icon: ICONS.sliders, onClick: openDefaultColsDialog },
     { label: '当前列设为默认', icon: ICONS.pin, onClick: setCurAsDefaultAndNotify },
@@ -501,6 +525,14 @@ function buildRail() {
   // Hover reveals a number strip (2–6) beside the button; click a number to
   // split the window into that many equal columns. Clicking the button itself
   // re-equalizes at the current count.
+  const refreshBtn = railBtn(ICONS.reload, '刷新全部列', () => {
+    refreshLiveWebviews();
+    const svg = refreshBtn.querySelector('svg');
+    if (svg) { svg.classList.remove('spin-once'); void svg.getBoundingClientRect(); svg.classList.add('spin-once'); }
+  });
+  refreshBtn.id = 'refreshAllBtn';
+  bottom.appendChild(refreshBtn);
+
   const fitWrap = document.createElement('div');
   fitWrap.className = 'fit-wrap';
   const layoutBtn = railBtn(ICONS.columns, '一屏几列', () => applyFitCols(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
@@ -614,29 +646,34 @@ function refreshFitStrip() {
   if (thumb) thumb.style.transform = 'translateX(' + (idx * 34) + 'px)';
 }
 
-// ---- Proportional column zoom ----
-// Ctrl+/- adjusts textScale: a pure in-column text-size multiplier. It never
-// touches the app UI zoom (that used to shrink the columns themselves and
-// break the 3/4-col fit). Below ~0.76 the page viewport passes X's ~500px
-// desktop breakpoint; columnCSS stretches the feed to full width so the
-// column stays single-column with no dead whitespace down to the floor.
-const TEXT_SCALE_KEY = 'xdeck.textscale.v1';
+// ---- Column text size ----
+// Ctrl/Cmd +/-/0 (or the rail menu) set textScale: the zoom factor of every
+// column page. It is saved and identical on every display and column count.
+// Small sizes push the page viewport past X's ~500px desktop breakpoint;
+// columnCSS stretches the feed to full width so the column stays single-column.
+const TEXT_SCALE_KEY = 'xdeck.textsize.v2';
+const TEXT_SCALE_V1_KEY = 'xdeck.textscale.v1'; // old width-relative scale
 const TEXT_SCALE_MIN = 0.5, TEXT_SCALE_MAX = 3.0;
 let textScale = parseFloat(localStorage.getItem(TEXT_SCALE_KEY));
-if (!Number.isFinite(textScale)) textScale = 1;
+if (!Number.isFinite(textScale)) {
+  textScale = window.XDeckLayout.migrateTextScale(parseFloat(localStorage.getItem(TEXT_SCALE_V1_KEY)));
+  try { localStorage.setItem(TEXT_SCALE_KEY, String(textScale)); } catch (_) {}
+}
 textScale = Math.max(TEXT_SCALE_MIN, Math.min(TEXT_SCALE_MAX, textScale));
 function saveTextScale() {
   try { localStorage.setItem(TEXT_SCALE_KEY, String(textScale)); } catch (_) {}
 }
+function setTextScale(next, announce = true) {
+  textScale = Math.max(TEXT_SCALE_MIN, Math.min(TEXT_SCALE_MAX, Math.round(next * 10) / 10));
+  saveTextScale();
+  applyAllColumnZooms();
+  if (announce) showToast('字号 ' + Math.round(textScale * 100) + '%');
+}
 
-// A column's page always lays out as a ZOOM_BASE_WIDTH viewport, then scales
-// to fill the actual column width. This keeps X in its compact single-column
-// layout at every fit level (3–6 cols) instead of jumping to the desktop
-// layout (nav rail + fixed-width feed + whitespace) once a column gets wide.
 function applyColumnZoom(wv, widthPx) {
   try {
     if (!wv || typeof wv.setZoomFactor !== 'function' || !wv.__domReady) return;
-    const z = window.XDeckLayout.computeColumnZoom(widthPx, textScale, ZOOM_BASE_WIDTH);
+    const z = window.XDeckLayout.computeColumnZoom(widthPx, textScale);
     if (wv.__zoom === z) return;
     wv.__zoom = z;
     wv.setZoomFactor(z);
@@ -1594,7 +1631,7 @@ const resetSystemDefaultBtn = document.getElementById('resetSystemDefaultBtn');
 if (resetSystemDefaultBtn) {
   resetSystemDefaultBtn.onclick = () => {
     renderDefaultColsRows(DEFAULT_COLUMNS.map(c => ({ ...c })));
-    showToast('已载入系统推荐预设（主页 / AI / 美股 / 数字游民 / 搜索）');
+    showToast('已载入系统推荐预设（主页 / AI / 美股 / 数字游民 / 搜索 / 书签）');
   };
 }
 
@@ -1625,7 +1662,7 @@ if (defaultColsSaveBtn) {
 
 // ---- Boot ----
 buildRail();
-// Every launch opens the same fixed deck (主页 / AI / 美股 / 数字游民 / 搜索, or
+// Every launch opens the same fixed deck (主页 / AI / 美股 / 数字游民 / 搜索 / 书签, or
 // the account's saved defaults, which a drag in the rail reorders), equal-split so fitCols columns fill the window.
 columns = defaultCols();
 getAccount().columns = columns;
@@ -1683,19 +1720,21 @@ if (isElectron && typeof window.electronAPI.onJumpColumn === 'function') {
   window.electronAPI.onJumpColumn((n) => { if (columns[n - 1]) jumpToColumn(columns[n - 1]); });
 }
 
-// Ctrl+Plus / Ctrl+Minus / Ctrl+Zero: in-column text size only. Column count
-// and widths never move; each webview just re-applies width-zoom × textScale.
+// Ctrl/Cmd + Plus / Minus / Zero: column text size only (saved). Column count
+// and widths never move. The main process catches the keys in the deck page
+// and in every column page and sends them here.
+function stepTextSize(k) {
+  if (k === 'up') setTextScale(textScale + 0.1);
+  else if (k === 'down') setTextScale(textScale - 0.1);
+  else if (k === 'reset') setTextScale(window.XDeckLayout.migrateTextScale(1));
+}
+if (isElectron && typeof window.electronAPI.onTextSize === 'function') {
+  window.electronAPI.onTextSize(stepTextSize);
+}
+// Fallback (browser preview, or a key the main process didn't catch). When the
+// main process handles a key it cancels it, so this never double-steps.
 window.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
-    e.preventDefault();
-    if (e.key === '=' || e.key === '+') {
-      textScale = Math.min(TEXT_SCALE_MAX, Math.round((textScale + 0.1) * 10) / 10);
-    } else if (e.key === '-') {
-      textScale = Math.max(TEXT_SCALE_MIN, Math.round((textScale - 0.1) * 10) / 10);
-    } else {
-      textScale = 1.0;
-    }
-    saveTextScale();
-    applyAllColumnZooms();
-  }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = (e.key === '=' || e.key === '+') ? 'up' : e.key === '-' ? 'down' : (e.key === '0' && !e.shiftKey) ? 'reset' : null;
+  if (k) { e.preventDefault(); stepTextSize(k); }
 });

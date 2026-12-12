@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
   onOpenImage: (cb) => ipcRenderer.on('open-image', (_e, src) => cb(src)),
   onJumpColumn: (cb) => ipcRenderer.on('jump-column', (_e, n) => cb(n)),
+  onTextSize: (cb) => ipcRenderer.on('text-size', (_e, k) => cb(k)),
   onWindowFocusChanged: (cb) => ipcRenderer.on('window-focus-changed', (_e, focused) => cb(!!focused))
 });

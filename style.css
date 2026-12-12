@@ -86,7 +86,7 @@
     --pop-scale: 1;
     --pop-scale-out: 1;
   }
-  .rail-btn svg.swap-in { animation: none; }
+  .rail-btn svg.swap-in, .rail-btn svg.spin-once { animation: none; }
 }
 
 html, body {
@@ -206,6 +206,8 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 .rail-btn:hover { color: var(--text); }
 .rail-btn svg { width: 19px; height: 19px; stroke-width: 1.8; }
 .rail-btn svg.swap-in { animation: iconSwap var(--dur-move-3) var(--ease-spring); }
+.rail-btn svg.spin-once { animation: spinOnce var(--dur-flash) var(--ease-out); }
+@keyframes spinOnce { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes iconSwap { from { opacity: 0; transform: rotate(-60deg) scale(.7); } to { opacity: 1; transform: none; } }
 
 /* Column-count picker: hover the button, a number strip slides out to the
