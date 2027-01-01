@@ -1,57 +1,8 @@
 {
   "name": "xdeck-diy",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "DIY multi-column X (Twitter) deck - TweetDeck/X Pro alternative for Win & Mac",
   "main": "main.js",
-  "scripts": {
-    "start": "electron .",
-    "test": "node tests/layout-width.test.js && node tests/default-columns.test.js && node tests/lifecycle.test.js && node tests/config-store.test.js && node tests/guests.test.js && node tests/cookie-migrate.test.js",
-    "test:e2e": "node tests/e2e/run-all.js",
-    "dist": "electron-builder",
-    "dist:mac": "electron-builder --mac",
-    "dist:win": "electron-builder --win --publish never"
-  },
   "author": "jinhao",
-  "license": "MIT",
-  "devDependencies": {
-    "electron": "^45.8.3",
-    "electron-builder": "^26.18.0"
-  },
-  "build": {
-    "appId": "com.jinhao.xdeckdiy",
-    "productName": "XDeck DIY",
-    "files": [
-      "main.js",
-      "preload.js",
-      "webview-preload.js",
-      "index.html",
-      "shared-layout.js",
-      "lifecycle.js",
-      "renderer.js",
-      "style.css",
-      "lib/**/*.js"
-    ],
-    "mac": {
-      "target": "dmg",
-      "category": "public.app-category.social-networking",
-      "icon": "build/icon.icns",
-      "identity": null
-    },
-    "win": {
-      "target": "nsis",
-      "icon": "build/icon.ico"
-    },
-    "electronLanguages": [
-      "zh_CN",
-      "en"
-    ],
-    "afterPack": "build/after-pack.js",
-    "electronFuses": {
-      "runAsNode": false,
-      "enableNodeOptionsEnvironmentVariable": false,
-      "enableNodeCliInspectArguments": false,
-      "onlyLoadAppFromAsar": true,
-      "resetAdHocDarwinSignature": true
-    }
-  }
+  "license": "MIT"
 }

@@ -217,7 +217,9 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let started = false; // false while logins are being carried over: the first window is on its way
+  let ending = false, openAgain = false; // Windows: closed, still saving
   app.on('second-instance', () => {
+    if (ending) { openAgain = true; return; }
     if (!started) return;
     const win = [...deckWindows][0];
     if (!win) { createWindow(lastAccount()); return; }
@@ -259,5 +261,25 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') log('child gone', d.type, d.reason, d.exitCode); });
   app.on('window-all-closed', () => { if (!isMac) app.quit(); });
-  app.on('will-quit', () => { if (store) store.flush(); log('quit'); logger.flushSync(); });
+  // On Windows, Chromium 156 now and then never finishes shutting down after the last window
+  // closes and leaves a process of 130 MB behind, one more each time. So there we have it write
+  // out cookies and site data, then end the process ourselves.
+  const sessions = new Set();
+  app.on('session-created', (s) => sessions.add(s));
+  app.on('will-quit', (ev) => {
+    if (store) store.flush();
+    if (process.platform !== 'win32') { log('quit'); logger.flushSync(); return; }
+    ev.preventDefault();
+    if (ending) return;
+    ending = true;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const saved = Promise.all([...sessions].map((s) => { s.flushStorageData(); return s.cookies.flushStore(); }));
+    Promise.race([saved.catch((err) => log('flush failed', String(err))), wait(3000)])
+      .then(() => wait(400)) // flushStorageData does not say when it is done
+      .then(() => {
+        if (openAgain) app.relaunch(); // opened again meanwhile: starts once this process is gone
+        log('quit'); logger.flushSync();
+        process.kill(process.pid, 'SIGKILL');
+      });
+  });
 }
