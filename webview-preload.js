@@ -190,9 +190,10 @@ ipcRenderer.on('xdeck-probe', (_e, id) => {
 // IDLE_MS per round. Single requests, and everything during and right after
 // input (scrolling, typing, hovering), run at full speed.
 //
-// Same world, same time: keep 4K renditions out of video playlists. X's player
-// picks by bandwidth only and streamed 3840x2160 into a 900-pixel column.
-function tunePage(allow4k) {
+// Same world, same time: keep everything below 720p out of video playlists. X's
+// player picks by bandwidth, up to 4K; on a slow line it now buffers for longer
+// instead of showing a blurred picture (the user's choice, 2026-12-31).
+function tunePage() {
   const IDLE_MS = 66, ACTIVE_MS = 1500;
   const nativeRaf = window.requestAnimationFrame.bind(window);
   const nativeCancel = window.cancelAnimationFrame.bind(window);
@@ -247,18 +248,17 @@ function tunePage(allow4k) {
   };
   window.addEventListener('xdeck-ask-audio', () => { if (sounding()) document.documentElement.setAttribute('data-xdeck-audio', ''); });
 
-  if (allow4k) return;
-  const MAX_SHORT_SIDE = 1080;
+  // A rendition counts as what it would be at 16:9, so a wide film in 1280x536 is 720p.
+  const MIN_TIER = 700; // 720 and what rounding makes of it
   const trim = (text) => {
     if (typeof text !== 'string' || !text.includes('#EXT-X-STREAM-INF')) return text;
-    const lines = text.split('\n'), tooBig = new Set();
-    let kept = 0;
+    const lines = text.split('\n'), tiers = new Map(); // line number -> tier
     lines.forEach((l, i) => {
-      if (!l.startsWith('#EXT-X-STREAM-INF')) return;
-      const m = /RESOLUTION=(\d+)x(\d+)/.exec(l);
-      if (m && Math.min(+m[1], +m[2]) > MAX_SHORT_SIDE) { tooBig.add(i); tooBig.add(i + 1); } else kept++;
+      const m = l.startsWith('#EXT-X-STREAM-INF') && /RESOLUTION=(\d+)x(\d+)/.exec(l);
+      if (m) tiers.set(i, Math.max(Math.min(+m[1], +m[2]), Math.max(+m[1], +m[2]) * 9 / 16));
     });
-    return kept && tooBig.size ? lines.filter((_, i) => !tooBig.has(i)).join('\n') : text;
+    const least = Math.min(MIN_TIER, Math.max(...tiers.values())); // filmed in less: its best one
+    return lines.filter((_, i) => !(tiers.get(i) < least || tiers.get(i - 1) < least)).join('\n');
   };
   const isPlaylist = (xhr) => /^https:\/\/video\.twimg\.com\/[^?]*\.m3u8/.test(xhr.responseURL || '');
   for (const prop of ['response', 'responseText']) {
@@ -266,7 +266,7 @@ function tunePage(allow4k) {
     Object.defineProperty(XMLHttpRequest.prototype, prop, { ...d, get() { const v = d.get.call(this); return isPlaylist(this) ? trim(v) : v; } });
   }
 }
-try { contextBridge.executeInMainWorld({ func: tunePage, args: [process.argv.includes('--xdeck-4k')] }); } catch (err) { console.warn('XDeck page tuning is off:', err.message); }
+try { contextBridge.executeInMainWorld({ func: tunePage }); } catch (err) { console.warn('XDeck page tuning is off:', err.message); }
 
 // ---- Endless animations nobody can see ----
 // X leaves looping shimmers running where they cannot be seen: on every avatar

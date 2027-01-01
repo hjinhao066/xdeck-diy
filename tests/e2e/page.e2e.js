@@ -1,8 +1,7 @@
 // What webview-preload.js does inside a column page.
 const assert = require('node:assert/strict');
 const { startSite, startApp, suite, until, sleep } = require('./harness');
-const MASTER = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=3840x2160,CODECS="avc1"', '/pl/2160.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,CODECS="avc1"', '/pl/1080.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1"', '/pl/720.m3u8', ''].join('\n');
-const ONLY4K = MASTER.split('\n').slice(0, 3).join('\n');
+const MASTER = (...sizes) => ['#EXTM3U', '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",URI="/pl/audio.m3u8"', ...sizes.flatMap((z, i) => [`#EXT-X-STREAM-INF:BANDWIDTH=${900000 * (i + 1)},RESOLUTION=${z},CODECS="avc1",AUDIO="a"`, `/pl/${z}.m3u8`]), ''].join('\n');
 
 (async () => {
   const t = suite('page');
@@ -35,27 +34,29 @@ const ONLY4K = MASTER.split('\n').slice(0, 3).join('\n');
       requestAnimationFrame(() => { throw new Error('boom'); }); requestAnimationFrame((ts) => log.push(typeof ts, ts > 0)); await wait();
       cancelAnimationFrame(undefined); cancelAnimationFrame(12345); log.push(errs.length); return log; })()`), ['first', 'nested', true, 'number', true, 1]);
   });
-  await t.test('4K renditions are dropped from video playlists, nothing else is', async () => {
+  await t.test('videos never go below 720p, unless they were made smaller; 4K stays', async () => {
+    const LISTS = {
+      wide: [['480x270', '640x360', '1280x720', '1920x1080', '3840x2160'], ['1280x720', '1920x1080', '3840x2160']],
+      tall: [['320x568', '720x1280', '1080x1920'], ['720x1280', '1080x1920']],
+      film: [['480x200', '640x268', '1280x536', '1920x804'], ['1280x536', '1920x804']], // 720p and 1080p of a 2.39:1 film
+      odd: [['640x358', '1278x718'], ['1278x718']],
+      small: [['320x240', '640x480'], ['640x480']],
+      tiny: [['480x270'], ['480x270']],
+    };
     await g.send('Fetch.enable', { patterns: [{ urlPattern: 'https://video.twimg.com/*' }, { urlPattern: 'https://other.example/*' }] });
     const old = g.ws.onmessage;
-    g.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Fetch.requestPaused') g.send('Fetch.fulfillRequest', { requestId: d.params.requestId, responseCode: 200, responseHeaders: [{ name: 'access-control-allow-origin', value: '*' }], body: Buffer.from(d.params.request.url.includes('only4k') ? ONLY4K : MASTER).toString('base64') }); else old(m); };
+    g.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method !== 'Fetch.requestPaused') { old(m); return; }
+      const list = LISTS[d.params.request.url.match(/\/(\w+)\.m3u8/)[1]];
+      g.send('Fetch.fulfillRequest', { requestId: d.params.requestId, responseCode: 200, responseHeaders: [{ name: 'access-control-allow-origin', value: '*' }], body: Buffer.from(list ? MASTER(...list[0]) : '#EXTM3U\n#EXTINF:3,\n/seg.mp4').toString('base64') }); };
     const get = (u) => g.eval(`new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', '${u}'); x.onload = () => r([x.responseText, x.response === x.responseText]); x.onerror = () => r('error'); x.send(); })`);
-    const [text, same] = await get('https://video.twimg.com/v/pl/master.m3u8?tag=1');
-    assert.ok(!text.includes('2160') && text.includes('1080.m3u8') && text.includes('720.m3u8') && text.startsWith('#EXTM3U') && same);
-    assert.ok((await get('https://video.twimg.com/v/pl/only4k.m3u8'))[0].includes('2160'), 'a 4K-only video still plays');
-    assert.equal((await get('https://other.example/master.m3u8'))[0], MASTER);
+    for (const [name, [, want]] of Object.entries(LISTS)) {
+      const [text, same] = await get(`https://video.twimg.com/v/pl/${name}.m3u8?tag=1`);
+      assert.deepEqual([...text.matchAll(/^\/pl\/(\d+x\d+)/gm)].map((m) => m[1]), want, name);
+      assert.equal([...text.matchAll(/STREAM-INF/g)].length, want.length); assert.ok(text.includes('audio.m3u8') && same);
+    }
+    assert.match((await get('https://video.twimg.com/v/pl/segments.m3u8'))[0], /seg\.mp4/); // a list of segments is left alone
+    assert.equal((await get('https://other.example/wide.m3u8'))[0], MASTER(...LISTS.wide[0]));
     await g.send('Fetch.disable'); g.ws.onmessage = old;
-  });
-  await t.test('the 4K switch in the menu lets them through again', async () => {
-    await deck.eval("toggleVideo4k(); document.querySelector('.toast-btn').click()");
-    await until(() => site.hits['/b'] === 2, 'reopened');
-    const b = await app.guest('/b'); await until(() => b.eval("document.readyState === 'complete'"), 'page');
-    await b.send('Fetch.enable', { patterns: [{ urlPattern: 'https://video.twimg.com/*' }] });
-    const old = b.ws.onmessage;
-    b.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Fetch.requestPaused') b.send('Fetch.fulfillRequest', { requestId: d.params.requestId, responseCode: 200, responseHeaders: [{ name: 'access-control-allow-origin', value: '*' }], body: Buffer.from(MASTER).toString('base64') }); else old(m); };
-    assert.equal(await b.eval("new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', 'https://video.twimg.com/v/pl/master.m3u8'); x.onload = () => r(x.responseText); x.onerror = () => r('error'); x.send(); })"), MASTER);
-    b.close(); await deck.eval("toggleVideo4k(); document.querySelector('.toast-btn').click()"); await until(() => site.hits['/a'] === 3, 'back');
-    g.close(); g = await app.guest('/a'); await until(() => g.eval("document.readyState === 'complete'"), 'page');
   });
   await t.test('endless animations rest while out of view or transparent, and resume', async () => {
     await g.eval(`(() => { scrollTo(0, 0); const s = document.createElement('style'); s.textContent = '@keyframes spin { to { transform: rotate(1turn) } } .spin { width: 20px; height: 20px; animation: spin 1s linear infinite } .veil { opacity: 0; transition: opacity .2s } .veil.on { opacity: 1 } #low { position: absolute; top: 6000px }'; document.head.append(s);

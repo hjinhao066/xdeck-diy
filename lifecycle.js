@@ -9,7 +9,7 @@
   // How long a page outlives being seen. "deep" = the user had scrolled well
   // into the feed, so throwing it away would lose their place.
   const LIMITS = {
-    normal:   { off: 10 * MIN, offDeep: 60 * MIN, hidden: 30 * MIN, hiddenDeep: 180 * MIN },
+    normal:   { off: 3 * MIN, offDeep: 60 * MIN, hidden: 5 * MIN, hiddenDeep: 180 * MIN },
     lowPower: { off: 15 * 1000, offDeep: 2 * MIN, hidden: 1 * MIN, hiddenDeep: 10 * MIN },
   };
   const DEEP_SCROLL_PX = 1500;

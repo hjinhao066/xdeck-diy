@@ -86,10 +86,6 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
       await sleep(600); assert.equal(await deck.eval("getComputedStyle(document.getElementById('deckToast')).visibility"), 'hidden');
       await deck.eval("UNDO_MS, removeCol(columns[1]), 1"); await sleep(7600); assert.equal(await deck.eval("deck.children.length === columns.length && !document.querySelector('.column[hidden]')"), true);
     }],
-    ['switching 4K leaves a half-written post alone', async ({ app, deck, g, site }) => {
-      await g.eval("document.getElementById('t').value = 'half a post'; 1"); const n = site.hits['/c']; await deck.eval("toggleVideo4k(); document.querySelector('.toast-btn').click()"); await until(() => site.hits['/c'] > n, 'others reopened');
-      assert.equal(await g.eval("document.getElementById('t').value"), 'half a post'); assert.match(await deck.eval("document.querySelector('.toast-text').textContent"), /1 列正在写帖/);
-    }],
     ["the page's own control over its animations is untouched", async ({ g }) => {
       await g.eval(`(() => { const s = document.createElement('style'); s.textContent = '@keyframes spin { to { transform: rotate(1turn) } } .spin { width: 20px; height: 20px; animation: spin 1s linear infinite } .stop { animation-play-state: paused }'; document.head.append(s);
         document.body.insertAdjacentHTML('afterbegin', '<div id=held class="spin stop"></div><div id=later class=spin></div><div id=panel style="opacity:0"><div id=inner class=spin></div></div>'); document.getElementById('panel').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, fill: 'forwards' }); })()`);
@@ -154,11 +150,6 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
       const back = "deck.children[1].querySelector('[aria-label=后退]').hidden"; assert.equal(await deck.eval(back), true); b.close();
       const c = await app.guest('/b/home'); await click(c, 200, 300); await sleep(200); await c.eval("location.href = '/b/status/2'; 1"); await until(() => site.hits['/b/status/2'], 'post'); await sleep(500); await deck.eval('unmountGuest(deck.children[1]); scheduleLifecycle(0); 1'); await until(() => site.hits['/b/status/2'] === 2, 'again'); await sleep(500); assert.equal(await deck.eval(back), false); c.close();
       const d = await app.guest('/b/status/2'); const n = site.hits['/b']; await d.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 200, y: 300, button: 'back', clickCount: 1 }); await until(() => site.hits['/b'] === n + 1, 'side button'); d.close();
-    }],
-    ['4K: a half-watched video stays, a deleted column is not counted', async ({ deck, g, site }) => {
-      await g.eval(VIDEO('v', 'top:200px;left:0')); await click(g, 50, 250); await g.eval('v.play().catch(() => {}); 1'); await sleep(1400); await g.eval('v.pause(); window.__same = 1');
-      await deck.eval("deck.children[1].__wv.executeJavaScript(\"document.getElementById('t').value = 'draft'\")"); await deck.eval('removeCol(columns[1]); 1'); const n = site.hits['/c']; await deck.eval("toggleVideo4k(); document.querySelector('.toast-btn').click()"); await until(() => site.hits['/c'] > n, 'the other reopened');
-      assert.equal(await g.eval('window.__same'), 1); await until(async () => /^1 列/.test(await deck.eval("document.querySelector('.toast-text').textContent")), 'one kept', 3000);
     }],
     ['deleting from the column menu by keyboard keeps the focus in the rail', async ({ deck }) => {
       await deck.eval("(() => { const b = deck.children[1].querySelector('[aria-label=更多]'); b.focus(); b.click(); })()"); await sleep(250); await deck.eval("[...document.querySelectorAll('.pop-item')].find((x) => x.textContent.includes('删除')).click()"); await sleep(400);

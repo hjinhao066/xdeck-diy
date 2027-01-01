@@ -34,6 +34,9 @@ app.commandLine.appendSwitch('process-per-site');
 app.commandLine.appendSwitch('mse-video-buffer-size-limit-mb', '30');
 app.commandLine.appendSwitch('mse-audio-buffer-size-limit-mb', '4');
 
+// X's JavaScript: favour a small heap over the last bit of speed (30-45 MB less).
+app.commandLine.appendSwitch('js-flags', '--optimize-for-size,--max-semi-space-size=4');
+
 // Each account = its own persistent session partition (independent login/cookies).
 // 'default' keeps the original partition so existing logins are preserved.
 function partitionFor(accountId) {

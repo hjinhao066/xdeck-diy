@@ -37,7 +37,7 @@ Since X Pro (formerly TweetDeck) is now paywalled under X Premium+ ($40/month) a
 ### 🛠️ Key Features
 - 👥 **Multi-Account & Multi-Window**: Add multiple X accounts, each with a fully independent login session. Switch accounts inside a window, or open several windows (one account each) side by side — completely isolated, each remembering its own deck layout.
 - 🪶 **Light on memory (v2)**: Columns load when they come into view, share one process, and are let go after you have been away for a while. A half-written post, a video or sound you started, and your place in the column are kept.
-- 🎞️ **Videos up to 1080p by default**: Switch on 4K in the settings menu if you want it (uses more memory).
+- 🎞️ **Videos from 720p to 4K**: The player follows your network speed but never drops below 720p, unless the video was uploaded smaller.
 - 🧩 **Custom Column Configuration**: Add any `x.com` link (Lists, Bookmarks, Search Queries, Profiles, notifications) as a new column.
 - ↔️ **Draggable Resizing**: Drag the edge of any column to customize width (240px - 900px), with automatic width memory.
 - ↔️ **Quick Reordering**: Shift columns left or right with simple arrow controls without reloading their active states.
@@ -95,7 +95,7 @@ XDeck DIY 是一款基于 Electron 开发的跨平台（Windows & macOS）桌面
 ### 🛠️ 功能特性
 - 👥 **多账号 / 多窗口**：可添加多个 X 账号，每个账号拥有**完全独立的登录会话**（cookie 互不干扰）。可在同一窗口内切换账号，也可为每个账号各开一个窗口并排使用——彼此隔离、各自记住自己的列布局。
 - 🪶 **省内存（v2）**：列滚到眼前才加载，共用一个进程，离开一段时间后自动释放。写了一半的帖子、正在听或看的内容、看到的位置都会保住。
-- 🎞️ **视频默认最高 1080p**：想看 4K，在设置菜单里打开（更占内存）。
+- 🎞️ **视频 720p 到 4K**：按网速自动选，最低 720p，除非原片本来就更小。
 - 🧩 **自由扩展列**：支持添加任意 `x.com` 链接（列表 List、书签 Bookmarks、特定账号、实时搜索、通知等）。
 - ↔️ **列宽自由拖拽**：鼠标拖拽列边缘即可随意调节列宽（240px - 900px），支持自动记忆。
 - ↔️ **快速排序**：支持卡片列无刷新地左右平移调整顺序，保持当前页面的浏览状态不中断。

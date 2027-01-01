@@ -21,7 +21,6 @@ const ICONS = {
   reset:   S('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
   fit:     S('<polyline points="4 7 4 4 7 4"/><polyline points="20 7 20 4 17 4"/><polyline points="4 17 4 20 7 20"/><polyline points="20 17 20 20 17 20"/>'),
   battery: S('<rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><line x1="6" y1="11" x2="10" y2="11"/>'),
-  video:   S('<rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 15 12 10 15"/>'),
   user:    S('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
   grip:    S('<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>'),
   home:    S('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'),
@@ -76,10 +75,7 @@ const MAX_WIDTH = 900;
 const FIT_VISIBLE_COLUMNS = window.XDeckLayout.DEFAULT_VISIBLE_COLUMNS;
 const FIT_MIN_WIDTH = window.XDeckLayout.MIN_FITTED_COLUMN_WIDTH;
 const FIT_COLS_CHOICES = [2, 3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
-// Off: videos stop at 1080p, which a column cannot show more of anyway. On: the
-// original up to 4K, for fullscreen on a 4K display (80 MB more per video).
-const VIDEO_4K_KEY = 'xdeck.video4k.v1';
-let video4k = localStorage.getItem(VIDEO_4K_KEY) === 'true';
+try { localStorage.removeItem('xdeck.video4k.v1'); } catch (_) {} // a switch 2.0.0 had
 const LOW_POWER_KEY = 'xdeck.lowPower.v1';
 const Life = window.XDeckLifecycle;
 let lowPowerMode = localStorage.getItem(LOW_POWER_KEY) === 'true';
@@ -471,7 +467,6 @@ function openRailMenu(anchor) {
   const items = [
     { label: '添加 X 列表', icon: ICONS.list, onClick: openListDialog },
     { label: '低电量模式', icon: ICONS.battery, checked: lowPowerMode, onClick: toggleLowPower },
-    { label: '视频用 4K（更占内存）', icon: ICONS.video, checked: video4k, onClick: toggleVideo4k },
     { sep: true },
     { header: '字号 ' + Math.round(textScale * 100) + '%' },
     { label: '放大字号  ' + MOD_KEY + '+', icon: ICONS.plus, onClick: () => setTextScale(textScale + 0.1) },
@@ -500,25 +495,6 @@ function toggleLowPower() {
   applyGuards();
   scheduleLifecycle(0);
   showToast(lowPowerMode ? '低电量模式已开：只保留可见列在线' : '低电量模式已关');
-}
-
-function toggleVideo4k() {
-  video4k = !video4k;
-  try { localStorage.setItem(VIDEO_4K_KEY, String(video4k)); } catch (_) {}
-  // The choice is fixed when a page opens; reloading is left to the user, who
-  // may be in the middle of a post.
-  showToast(video4k ? '视频已放行 4K，重开列后生效' : '视频最高 1080p，重开列后生效', { label: '现在重开', onClick: () => {
-    Promise.all([...deck.children].filter((w) => w.__wv && !w.hidden).map(async (w) => {
-      const wv = w.__wv, r = await askPage(w);
-      if (!r || r.busy || r.midway || isAudible(wv)) return 1;
-      if (w.__wv === wv) unmountGuest(w);
-      return 0;
-    })).then((busy) => {
-      scheduleLifecycle(0);
-      const n = busy.reduce((a, b) => a + b, 0);
-      if (n) showToast(`${n} 列正在写帖或播放，先没动`);
-    });
-  } });
 }
 
 function resetToDefaultLayout() {
@@ -920,7 +896,6 @@ function mountGuest(wrap, delay = 0) {
   const wv = wrap.__wv = document.createElement('webview');
   wv.setAttribute('partition', partitionFor(activeAccountId)); // this window's account session
   wv.setAttribute('allowpopups', 'true');
-  if (video4k) wv.setAttribute('webpreferences', 'xdeck4k=yes');
   wv.setAttribute('preload', new URL('webview-preload.js', location.href).toString());
   const live = () => wrap.__wv === wv; // events of a page already let go are ignored
 
