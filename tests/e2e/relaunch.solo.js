@@ -1,5 +1,6 @@
 // After a crash macOS wants to ask "reopen the windows?" and holds the next
 // launch until someone answers. Alone: the other tests share the app's identity.
+const fs = require('node:fs'), path = require('node:path');
 const { startSite, startApp, suite, sleep, processes } = require('./harness');
 
 (async () => {
@@ -18,6 +19,7 @@ const { startSite, startApp, suite, sleep, processes } = require('./harness');
     const ended = await Promise.race([gone.then(() => true), sleep(5000)]); const ms = Date.now() - t0; a.deck.close();
     if (!ended) { a.proc.kill('SIGKILL'); throw new Error('still running after 5 s'); }
     const left = processes().filter((p) => p.cmd.includes(a.dir)).length; if (left) { await sleep(1000); if (processes().some((p) => p.cmd.includes(a.dir))) throw new Error(left + ' processes left'); }
+    const last = fs.readFileSync(path.join(a.dir, 'logs', 'xdeck.log'), 'utf8').trim().split('\n').pop(); if (!/ quit$/.test(last)) throw new Error('last log line: ' + last);
     const b = await startApp({ site, profile: a.dir }); const h = await b.guest('/a');
     const kept = await h.eval("[/kept=yes/.test(document.cookie), localStorage.getItem('kept')].join()"); h.close(); await b.quit(); b.dispose();
     if (kept !== 'true,yes') throw new Error('kept: ' + kept); console.log('       ended after', ms, 'ms');

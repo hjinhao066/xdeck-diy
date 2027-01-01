@@ -268,7 +268,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('session-created', (s) => sessions.add(s));
   app.on('will-quit', (ev) => {
     if (store) store.flush();
-    if (process.platform !== 'win32') { log('quit'); logger.flushSync(); return; }
+    if (!ending) { log('quit'); logger.flushSync(); }
+    if (process.platform !== 'win32') return;
     ev.preventDefault();
     if (ending) return;
     ending = true;
@@ -278,7 +279,6 @@ if (!app.requestSingleInstanceLock()) {
       .then(() => wait(400)) // flushStorageData does not say when it is done
       .then(() => {
         if (openAgain) app.relaunch(); // opened again meanwhile: starts once this process is gone
-        log('quit'); logger.flushSync();
         process.kill(process.pid, 'SIGKILL');
       });
   });
