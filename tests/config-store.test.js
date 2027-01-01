@@ -42,5 +42,10 @@ const acc = (id, n, o = {}) => ({ account: { id, name: n, columns: [], ...o } })
   assert.equal(ok, false); assert.equal(failed, 1); assert.deepEqual(read(), { accounts: [] });
   assert.equal(s.flush(), true); assert.equal(read().accounts[0].id, 'z'); // next try succeeds
   }
+  // a nearly full disk may take only part of one write without an error
+  { const real = fs.writeSync; fs.writeSync = (fd, t) => real(fd, String(t).slice(0, 60));
+    s = createConfigStore(file); s.load(); s.saveAccount(acc('long', 'x'.repeat(500)));
+    try { assert.equal(s.flush(), true); } finally { fs.writeSync = real; }
+    assert.ok(read().accounts.some((a) => a.id === 'long')); }
   fs.rmSync(dir, { recursive: true, force: true }); console.log('config-store ok');
 })().catch((e) => { console.error(e); process.exit(1); });
