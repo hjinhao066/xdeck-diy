@@ -21,6 +21,7 @@ const ICONS = {
   reset:   S('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
   fit:     S('<polyline points="4 7 4 4 7 4"/><polyline points="20 7 20 4 17 4"/><polyline points="4 17 4 20 7 20"/><polyline points="20 17 20 20 17 20"/>'),
   battery: S('<rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><line x1="6" y1="11" x2="10" y2="11"/>'),
+  video:   S('<rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 15 12 10 15"/>'),
   user:    S('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
   grip:    S('<circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/>'),
   home:    S('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'),
@@ -44,15 +45,21 @@ const ICONS = {
 
 // CSS injected into every X column: hide X's right "who to follow" sidebar,
 // and (optionally) the left nav rail — we provide our own global rail.
+// Endless animations nobody can see; webview-preload.js puts the mark on them.
+const REST_CSS = ['', '::before', '::after'].map((x) => '[data-xdeck-rest]' + x).join() + '{animation-play-state:paused!important;}';
+// X is moving accounts from its old front end (data-testid hooks) to a new one
+// (data-app-frame, widths in CSS variables), so both are covered.
 function columnCSS(hideNav) {
-  let css = 'div[data-testid="sidebarColumn"]{display:none!important;}';
+  let css = 'div[data-testid="sidebarColumn"],[data-app-frame] main~aside{display:none!important;}' + REST_CSS;
   if (hideNav) {
     // Also stretch the feed to the full column width: at small text scales the
     // page viewport exceeds X's ~500px desktop breakpoint, where the feed
     // would otherwise cap at 600px and center itself with dead whitespace.
-    css += 'header[role="banner"]{display:none!important;}'
+    css += 'header[role="banner"],[data-app-frame-nav]{display:none!important;}'
          + '[data-testid="primaryColumn"]{border-left:none!important;'
-         + 'max-width:none!important;width:100%!important;}';
+         + 'max-width:none!important;width:100%!important;}'
+         + '[data-app-frame]{max-width:none!important;--x-main-column-width:100%!important;--x-timeline-max-width:none!important;}'
+         + '[data-app-frame] main{border-left:none!important;}';
   }
   return css;
 }
@@ -69,38 +76,13 @@ const MAX_WIDTH = 900;
 const FIT_VISIBLE_COLUMNS = window.XDeckLayout.DEFAULT_VISIBLE_COLUMNS;
 const FIT_MIN_WIDTH = window.XDeckLayout.MIN_FITTED_COLUMN_WIDTH;
 const FIT_COLS_CHOICES = [2, 3, 4, 5, 6]; // user-pickable equal-column counts (fit button hover menu)
+// Off: videos stop at 1080p, which a column cannot show more of anyway. On: the
+// original up to 4K, for fullscreen on a 4K display (80 MB more per video).
+const VIDEO_4K_KEY = 'xdeck.video4k.v1';
+let video4k = localStorage.getItem(VIDEO_4K_KEY) === 'true';
 const LOW_POWER_KEY = 'xdeck.lowPower.v1';
-const LOW_POWER_RADIUS = 1; // current column plus one neighbor on each side
-const LOW_POWER_MIN_LIVE = 2;
-const LOW_POWER_MAX_LIVE = 2;
-const SUSPENDED_URL = 'about:blank';
-// Media guard injected into each column. One capture-phase 'play' listener on
-// the document (no MutationObserver, no polling). Modes:
-//   0 = normal, 1 = block autoplay (low-power, column off-screen, window hidden).
-// Video the user started themselves is never paused.
-const MEDIA_GUARD_JS = `
-(function(mode){
-  var g = window.__xdeckGuard;
-  if (!g) {
-    g = window.__xdeckGuard = { mode: 0, input: 0 };
-    ['pointerdown', 'keydown'].forEach(function(t) {
-      window.addEventListener(t, function() { g.input = Date.now(); }, true);
-    });
-    document.addEventListener('play', function(e) {
-      var v = e.target;
-      if (!g.mode || !(v instanceof HTMLMediaElement)) return;
-      if (Date.now() - g.input < 1500) { v.__xdUser = true; return; }
-      if (!v.__xdUser) v.pause();
-    }, true);
-  }
-  g.mode = mode;
-  if (mode) document.querySelectorAll('video').forEach(function(v) {
-    if (!v.paused && !v.__xdUser) v.pause();
-  });
-})(__MODE__);
-`;
+const Life = window.XDeckLifecycle;
 let lowPowerMode = localStorage.getItem(LOW_POWER_KEY) === 'true';
-let windowFocused = true;
 function saveLowPowerPref() {
   try { localStorage.setItem(LOW_POWER_KEY, lowPowerMode ? 'true' : 'false'); } catch (_) {}
 }
@@ -240,17 +222,29 @@ if (isElectron && window.electronAPI.setActivePartition) {
   window.electronAPI.setActivePartition(partitionFor(activeAccountId));
 }
 
-function showToast(msg) {
+function showToast(msg, action) {
   let toast = document.getElementById('deckToast');
   if (!toast) {
     toast = document.createElement('div');
     toast.id = 'deckToast';
+    toast.setAttribute('role', 'status');
     document.body.appendChild(toast);
   }
-  toast.textContent = msg;
+  const text = document.createElement('span');
+  text.className = 'toast-text';
+  text.textContent = msg;
+  toast.replaceChildren(text);
+  toast.classList.toggle('has-action', !!action);
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-btn';
+    b.textContent = action.label;
+    b.onclick = () => { toast.classList.remove('show'); action.onClick(); };
+    toast.append(b);
+  }
   toast.classList.add('show');
   clearTimeout(toast.__timer);
-  toast.__timer = setTimeout(() => toast.classList.remove('show'), 2500);
+  toast.__timer = setTimeout(() => toast.classList.remove('show'), action ? UNDO_MS : 2500);
 }
 
 // Which default slot each live column came from. Kept off the column objects
@@ -301,19 +295,16 @@ function saveColumns() {
   const acc = getAccount();
   acc.columns = columns; // columns is a live ref to the active account's array
   if (isElectron && window.electronAPI.saveAccount) {
-    let ok = false;
-    try {
-      ok = window.electronAPI.saveAccount({
-        account: acc,
-        theme: appConfig.theme,
-        fitWindow: appConfig.fitWindow,
-        lastActiveAccount: activeAccountId,
-      }) !== false;
-    } catch (e) { console.error('Failed to save account via IPC:', e); }
-    if (!ok && Date.now() - (saveColumns.lastWarn || 0) > 30000) {
-      saveColumns.lastWarn = Date.now();
-      showToast('设置没存上，重启后可能会丢');
-    }
+    // Fire and forget: the main process drops no-op saves, groups real ones and
+    // reports a failed write back through onSaveFailed.
+    window.electronAPI.saveAccount({
+      account: acc,
+      theme: appConfig.theme,
+      fitWindow: appConfig.fitWindow,
+      lastActiveAccount: activeAccountId,
+    });
+    try { localStorage.setItem('xdeck.fitcols.v2', String(appConfig.fitCols || FIT_VISIBLE_COLUMNS)); } catch (_) {}
+    return;
   }
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(columns));
@@ -321,6 +312,15 @@ function saveColumns() {
     localStorage.setItem('xdeck.fit.v1', appConfig.fitWindow ? 'true' : 'false');
     localStorage.setItem('xdeck.fitcols.v2', String(appConfig.fitCols || FIT_VISIBLE_COLUMNS));
   } catch (_) {}
+}
+
+let lastSaveWarn = 0;
+if (isElectron && window.electronAPI.onSaveFailed) {
+  window.electronAPI.onSaveFailed(() => {
+    if (Date.now() - lastSaveWarn < 30000) return;
+    lastSaveWarn = Date.now();
+    showToast('设置没存上，重启后可能会丢');
+  });
 }
 
 // ---- Accounts ----
@@ -347,7 +347,7 @@ function promptDialog(message, defaultValue = '') {
     dlg.querySelector('#promptOk').onclick = () => done(input.value.trim());
     dlg.querySelector('#promptCancel').onclick = () => done(null);
     input.onkeydown = (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); done(input.value.trim()); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(input.value.trim()); }
       else if (e.key === 'Escape') { e.preventDefault(); done(null); }
     };
     dlg.showModal();
@@ -435,7 +435,7 @@ function openPopMenu(anchor, items, side = 'right') {
     b.setAttribute('role', 'menuitem');
     b.innerHTML = '<span class="pop-ico">' + (it.icon || '') + '</span><span class="pop-label"></span><span class="pop-check">' + (it.checked ? ICONS.check : '') + '</span>';
     b.querySelector('.pop-label').textContent = it.label;
-    b.onclick = () => { closePopMenu(); it.onClick && it.onClick(); };
+    b.onclick = () => { closePopMenu(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); if (it.onClick) it.onClick(); };
     menu.appendChild(b);
   });
   bd.appendChild(menu);
@@ -453,6 +453,15 @@ function openPopMenu(anchor, items, side = 'right') {
   const ox = side === 'below' ? 'right' : 'left';
   const oy = side === 'below' ? 'top' : (top + mh / 2 < r.top + r.height / 2 ? 'bottom' : 'top');
   menu.style.setProperty('--origin', ox + ' ' + oy);
+  menu.tabIndex = -1;
+  menu.focus({ preventScroll: true });
+  menu.addEventListener('keydown', (e) => {
+    const all = [...menu.querySelectorAll('.pop-item')];
+    const at = all.indexOf(document.activeElement);
+    const go = { ArrowDown: (at + 1) % all.length, ArrowUp: at <= 0 ? all.length - 1 : at - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closePopMenu(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); }
+    else if (go !== undefined) { e.preventDefault(); all[go].focus(); }
+  });
 }
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopMenu(); });
 window.addEventListener('blur', closePopMenu);
@@ -462,6 +471,7 @@ function openRailMenu(anchor) {
   const items = [
     { label: '添加 X 列表', icon: ICONS.list, onClick: openListDialog },
     { label: '低电量模式', icon: ICONS.battery, checked: lowPowerMode, onClick: toggleLowPower },
+    { label: '视频用 4K（更占内存）', icon: ICONS.video, checked: video4k, onClick: toggleVideo4k },
     { sep: true },
     { header: '字号 ' + Math.round(textScale * 100) + '%' },
     { label: '放大字号  ' + MOD_KEY + '+', icon: ICONS.plus, onClick: () => setTextScale(textScale + 0.1) },
@@ -487,8 +497,28 @@ function openRailMenu(anchor) {
 function toggleLowPower() {
   lowPowerMode = !lowPowerMode;
   saveLowPowerPref();
-  scheduleWebviewPowerUpdate(0);
+  applyGuards();
+  scheduleLifecycle(0);
   showToast(lowPowerMode ? '低电量模式已开：只保留可见列在线' : '低电量模式已关');
+}
+
+function toggleVideo4k() {
+  video4k = !video4k;
+  try { localStorage.setItem(VIDEO_4K_KEY, String(video4k)); } catch (_) {}
+  // The choice is fixed when a page opens; reloading is left to the user, who
+  // may be in the middle of a post.
+  showToast(video4k ? '视频已放行 4K，重开列后生效' : '视频最高 1080p，重开列后生效', { label: '现在重开', onClick: () => {
+    Promise.all([...deck.children].filter((w) => w.__wv && !w.hidden).map(async (w) => {
+      const wv = w.__wv, r = await askPage(w);
+      if (!r || r.busy || r.midway || isAudible(wv)) return 1;
+      if (w.__wv === wv) unmountGuest(w);
+      return 0;
+    })).then((busy) => {
+      scheduleLifecycle(0);
+      const n = busy.reduce((a, b) => a + b, 0);
+      if (n) showToast(`${n} 列正在写帖或播放，先没动`);
+    });
+  } });
 }
 
 function resetToDefaultLayout() {
@@ -526,7 +556,7 @@ function buildRail() {
   // split the window into that many equal columns. Clicking the button itself
   // re-equalizes at the current count.
   const refreshBtn = railBtn(ICONS.reload, '刷新全部列', () => {
-    refreshLiveWebviews();
+    refreshAllColumns();
     const svg = refreshBtn.querySelector('svg');
     if (svg) { svg.classList.remove('spin-once'); void svg.getBoundingClientRect(); svg.classList.add('spin-once'); }
   });
@@ -625,7 +655,6 @@ function fitColumnsToViewport(cols) {
   fitted = true;
   fitWidthsInto(columns, n);
   appConfig.fitWindow = false;
-  deck.style.overflowX = 'auto';
   saveColumns();
   updateColumnStyles();
 }
@@ -685,7 +714,7 @@ function applyColumnZoom(wv, widthPx) {
 function applyAllColumnZooms() {
   document.querySelectorAll('.column').forEach(wrap => {
     const col = wrap.__col;
-    applyColumnZoom(wrap.querySelector('webview'), (col && col.width) || DEFAULT_WIDTH);
+    applyColumnZoom(wrap.__wv, (col && col.width) || DEFAULT_WIDTH);
   });
 }
 
@@ -693,186 +722,312 @@ function applyAllColumnZooms() {
 const deck = document.getElementById('deck');
 
 function render() {
+  onScreenObserver.disconnect();
   deck.innerHTML = '';
-  deck.style.overflowX = 'auto';
   columns.forEach((col) => deck.appendChild(buildColumn(col)));
   renderColNav();
   updateColumnStyles();
-  scheduleWebviewPowerUpdate(0);
+  measureOnScreen();
+  scheduleLifecycle(0);
 }
 
 function updateColumnStyles() {
-  deck.style.overflowX = 'auto';
-  
   syncDeckOrder();
   deck.querySelectorAll('.column').forEach((wrap) => {
     const col = wrap.__col; // DOM order != columns order (see syncDeckOrder)
     if (!col) return;
     wrap.style.flex = '0 0 auto';
     wrap.style.width = `${col.width || DEFAULT_WIDTH}px`;
-    applyColumnZoom(wrap.querySelector('webview'), col.width || DEFAULT_WIDTH);
+    applyColumnZoom(wrap.__wv, col.width || DEFAULT_WIDTH);
   });
-  scheduleWebviewPowerUpdate();
 }
 
-let powerUpdateTimer = null;
+// ---- Column pages: load on sight, let go when forgotten (see lifecycle.js) ----
+// A column without a page has no <webview> at all, so it costs nothing: no
+// process memory, no requests, no timers. wrap.__s holds the facts per column.
+let lifecycleTimer = null;
+let lifecycleDue = Infinity;
+let booted = false;
+let hiddenAt = null;
+let probeSeq = 0;
+const probes = new Map(); // id -> callback
 
-function scheduleWebviewPowerUpdate(delay = 120) {
-  clearTimeout(powerUpdateTimer);
-  powerUpdateTimer = setTimeout(updateWebviewPowerState, delay);
-}
-
-function currentViewportIndex() {
-  const fallback = Math.max(0, columns.indexOf(activeCol));
-  const deckRect = deck.getBoundingClientRect();
-  const deckCenter = deckRect.left + deckRect.width / 2;
-  let bestIdx = fallback;
-  let bestScore = Number.POSITIVE_INFINITY;
-
-  columns.forEach((col, i) => {
-    const wrap = wrapForCol(col);
-    if (!wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    const overlap = Math.min(rect.right, deckRect.right) - Math.max(rect.left, deckRect.left);
-    if (overlap <= 0) return;
-    const score = Math.abs((rect.left + rect.width / 2) - deckCenter);
-    if (score < bestScore) { bestScore = score; bestIdx = i; }
-  });
-
-  return bestIdx;
-}
-
-function markWebviewSuspended(wv, suspended) {
-  wv.classList.toggle('suspended', suspended);
-  wv.hidden = suspended;
-  const wrap = wv.closest('.column');
-  if (wrap) wrap.classList.toggle('suspended', suspended);
-}
-
-// Only talks to the guest when the mode actually changes (was: re-injected a
-// 2 KB script into every column on every scroll/resize/focus tick).
-function applyMediaGuard(wv, mode) {
-  if (!wv || wv.dataset.loaded !== '1' || !wv.__domReady) return;
-  if (wv.__guardMode === mode || wv.__guardPending === mode) return;
-  wv.__guardPending = mode;
-  const done = (ok) => {
-    if (wv.__guardPending !== mode) return; // superseded by a newer request
-    wv.__guardPending = undefined;
-    wv.__guardMode = ok ? mode : undefined;  // failed → retried on the next update
+function newColumnState() {
+  return {
+    loaded: false, onScreen: false, wanted: false, leftAt: null, deep: false, holdUntil: 0,
+    resumeUrl: null, resumed: false, touched: false, homeUrl: null, stopped: false, failures: 0, failCode: 0, retryTimer: null, retryMissed: false, mayRevive: Life.crashGuard(),
   };
-  try {
-    wv.executeJavaScript(MEDIA_GUARD_JS.replace('__MODE__', String(mode))).then(() => done(true), () => done(false));
-  } catch (_) { done(false); }
 }
-function guardModeFor(wv) {
-  const wrap = wv.closest('.column');
-  if (lowPowerMode || document.hidden || (wrap && !isWrapOnScreen(wrap))) return 1;
-  return 0;
+// Run the planner after `delay` ms. An earlier pending run wins; "settling"
+// runs (columns moving in and out during a scroll) push each other back.
+function scheduleLifecycle(delay = 120, settle = false) {
+  const due = performance.now() + delay; // stands still while the computer sleeps, like the timer itself
+  if (lifecycleTimer && !settle && lifecycleDue <= due) return;
+  clearTimeout(lifecycleTimer);
+  lifecycleDue = due;
+  lifecycleTimer = setTimeout(runLifecycle, delay);
 }
-function isWrapOnScreen(wrap) {
+
+function runLifecycle() {
+  lifecycleTimer = null;
+  const wraps = [...deck.children];
+  const now = Date.now();
+  const { load, release, nextCheck } = Life.plan(wraps.map((w) => w.__s), {
+    now, hidden: booted && document.hidden, hiddenAt, lowPower: lowPowerMode,
+  });
+  // Left to right, a beat apart: X answers a burst of page loads with HTTP 429.
+  load.sort((a, b) => columns.indexOf(wraps[a].__col) - columns.indexOf(wraps[b].__col));
+  load.forEach((i, k) => mountGuest(wraps[i], k * 80));
+  release.forEach((i) => tryRelease(wraps[i]));
+  // A retry that came due while nobody was looking happens now.
+  if (!document.hidden) {
+    wraps.filter((w) => w.__s.retryMissed && w.__s.onScreen).forEach((w, k) => {
+      w.__s.retryMissed = false;
+      setTimeout(() => { if (w.isConnected && w.querySelector('.col-error')) refreshColumn(w, true); }, k * 600);
+    });
+  }
+  booted = true;
+  syncNav();
+  if (nextCheck !== null) scheduleLifecycle(Math.min(nextCheck + 50, 2 ** 31 - 1));
+}
+
+function setOnScreen(wrap, on) {
+  const s = wrap.__s;
+  if (s.onScreen === on) return;
+  s.onScreen = on;
+  if (on) { s.leftAt = null; s.deep = false; s.holdUntil = 0; } else s.leftAt = Date.now();
+  applyGuard(wrap);
+}
+const overlapIsVisible = (px) => px > 24;
+const onScreenObserver = new IntersectionObserver((entries) => {
+  entries.forEach((e) => { if (e.target.__s) setOnScreen(e.target, overlapIsVisible(e.intersectionRect.width)); });
+  scheduleLifecycle(120, true);
+}, { root: deck, threshold: Array.from({ length: 13 }, (_, i) => i / 100).concat(0.2) });
+// Same question answered right now (launch, re-layout) instead of next frame.
+function measureOnScreen() {
   const d = deck.getBoundingClientRect();
-  const r = wrap.getBoundingClientRect();
-  return Math.min(r.right, d.right) - Math.max(r.left, d.left) > 24;
-}
-
-function loadWebview(wv, col, delay = 0) {
-  const url = (col && col.url) || wv.dataset.url;
-  if (!url) return;
-  wv.dataset.url = url;
-  if (wv.dataset.loaded === '1') {
-    markWebviewSuspended(wv, false);
-    applyMediaGuard(wv, guardModeFor(wv));
-    return;
-  }
-  clearTimeout(wv.__loadTimer);
-  wv.__loadTimer = setTimeout(() => {
-    if (!wv.isConnected) return;
-    wv.dataset.loaded = '1';
-    markWebviewSuspended(wv, false);
-    wv.setAttribute('src', wv.dataset.url || url); // may have been edited while queued
-    syncNav();
-  }, delay);
-}
-
-function suspendWebview(wv) {
-  clearTimeout(wv.__loadTimer);
-  if (wv.dataset.loaded !== '1' && wv.getAttribute('src') === SUSPENDED_URL) {
-    markWebviewSuspended(wv, true);
-    return;
-  }
-  wv.dataset.loaded = '0';
-  wv.__domReady = false;
-  try { if (typeof wv.stop === 'function') wv.stop(); } catch (_) {}
-  markWebviewSuspended(wv, true);
-  wv.setAttribute('src', SUSPENDED_URL);
-}
-
-function reloadWebview(wv, col) {
-  loadWebview(wv, col, 0);
-  setTimeout(() => {
-    try { if (typeof wv.reload === 'function') wv.reload(); } catch (_) {}
-  }, 60);
-}
-
-function refreshLiveWebviews() {
-  deck.querySelectorAll('webview').forEach((wv) => {
-    const col = wv.closest('.column') && wv.closest('.column').__col;
-    if (!lowPowerMode || wv.dataset.loaded === '1') reloadWebview(wv, col);
+  [...deck.children].forEach((w) => {
+    const r = w.getBoundingClientRect();
+    setOnScreen(w, overlapIsVisible(Math.min(r.right, d.right) - Math.max(r.left, d.left)));
   });
 }
 
-function liveColumnIndexes(currentIndex) {
-  const deckRect = deck.getBoundingClientRect();
-  const deckCenter = deckRect.left + deckRect.width / 2;
-  const visible = [];
-
-  columns.forEach((col, index) => {
-    const wrap = wrapForCol(col);
-    if (!wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    const overlap = Math.min(rect.right, deckRect.right) - Math.max(rect.left, deckRect.left);
-    if (overlap <= 24) return;
-    visible.push({ index, score: Math.abs((rect.left + rect.width / 2) - deckCenter) });
+// Ask the page whether the user would lose anything, then drop it.
+function tryRelease(wrap) {
+  const s = wrap.__s, wv = wrap.__wv;
+  if (!wv || s.probing) return;
+  // Showing an error: next to no memory, and its retry clock must go on.
+  if (wrap.querySelector('.col-error')) { s.holdUntil = Date.now() + 5 * 60 * 1000; scheduleLifecycle(0); return; }
+  s.probing = true;
+  askPage(wrap).then((r) => {
+    s.probing = false;
+    if (wrap.__wv !== wv || !wrap.isConnected) return;
+    if (s.onScreen && !document.hidden) return; // came back while we were asking
+    if (!r || r.busy || isAudible(wv)) s.holdUntil = Date.now() + 5 * 60 * 1000; // in use, or no answer: ask again later
+    else if ((r.y > Life.DEEP_SCROLL_PX || r.midway) && !s.deep) s.deep = true; // far into the feed or a video: gets the long limit
+    else unmountGuest(wrap);
+    scheduleLifecycle(0);
   });
-
-  visible.sort((a, b) => a.score - b.score);
-  const live = new Set(visible.slice(0, Math.max(LOW_POWER_MAX_LIVE, appConfig.fitCols || FIT_VISIBLE_COLUMNS)).map((v) => v.index));
-  live.add(currentIndex);
-
-  for (let offset = 1; live.size < LOW_POWER_MIN_LIVE && offset <= LOW_POWER_RADIUS; offset++) {
-    if (currentIndex - offset >= 0) live.add(currentIndex - offset);
-    if (currentIndex + offset < columns.length) live.add(currentIndex + offset);
-  }
-
-  return live;
+}
+const isAudible = (wv) => { try { return wv.isCurrentlyAudible(); } catch (_) { return false; } };
+// -> { busy, y, midway }, or null when the page does not answer.
+function askPage(wrap) {
+  return new Promise((done) => {
+    const id = ++probeSeq;
+    const answer = (r) => { if (probes.delete(id)) { clearTimeout(timer); done(r); } };
+    const timer = setTimeout(() => answer(null), 3000);
+    probes.set(id, answer);
+    try { wrap.__wv.send('xdeck-probe', id); } catch (_) { answer({ busy: false, y: 0 }); } // never became ready: nothing to lose
+  });
 }
 
-function updateWebviewPowerState() {
-  const shouldSuspendAll = lowPowerMode && (!windowFocused || document.hidden);
-  const currentIndex = currentViewportIndex();
-  const liveIndexes = shouldSuspendAll ? new Set() : (lowPowerMode ? liveColumnIndexes(currentIndex) : null);
-  let loadDelay = 0;
+// 0 = normal, 1 = nothing may start playing by itself.
+function guardModeFor(wrap) {
+  return lowPowerMode || document.hidden || !wrap.__s.onScreen ? 1 : 0;
+}
+function applyGuard(wrap) {
+  const wv = wrap.__wv;
+  if (!wv || !wv.__domReady) return;
+  const mode = guardModeFor(wrap);
+  if (wv.__guardMode === mode) return;
+  try { wv.send('xdeck-guard', mode); wv.__guardMode = mode; } catch (_) {}
+}
+function applyGuards() { [...deck.children].forEach(applyGuard); }
 
-  columns.forEach((col, index) => {
-    const wrap = wrapForCol(col);
-    const wv = wrap && wrap.querySelector('webview');
-    if (!wv) return;
-    if (!lowPowerMode || liveIndexes.has(index)) {
-      loadWebview(wv, col, loadDelay);
-      if (wv.dataset.loaded !== '1') loadDelay += 600;
-    } else {
-      suspendWebview(wv);
+function setLoading(wrap, on) { wrap.classList.toggle('loading', on); }
+
+// A column that cannot show its page says so, and says what happens next.
+function showColumnError(wrap, text, retryMs) {
+  setLoading(wrap, false);
+  let box = wrap.querySelector('.col-error');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'col-error';
+    box.setAttribute('role', 'alert');
+    const p = document.createElement('p');
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.textContent = '重试';
+    b.onclick = () => refreshColumn(wrap);
+    box.append(p, b);
+    wrap.append(box);
+  }
+  box.querySelector('p').textContent = text + (retryMs ? `，${Math.round(retryMs / 1000)} 秒后自动重试` : '');
+}
+function clearColumnError(wrap) {
+  clearTimeout(wrap.__s.retryTimer);
+  wrap.__s.retryTimer = null;
+  wrap.__s.retryMissed = false;
+  const box = wrap.querySelector('.col-error');
+  if (box) box.remove();
+}
+function columnFailed(wrap, text, httpCode) {
+  const s = wrap.__s;
+  s.failures++;
+  s.failCode = httpCode || 0;
+  s.retryMissed = false;
+  const wait = Life.retryDelay(s.failures, httpCode);
+  clearTimeout(s.retryTimer);
+  s.retryTimer = wait === null ? null : setTimeout(() => {
+    s.retryTimer = null;
+    if (!wrap.isConnected) return;
+    if (s.onScreen && !document.hidden) refreshColumn(wrap, true); else s.retryMissed = true;
+  }, wait);
+  showColumnError(wrap, text, wait);
+}
+
+function unmountGuest(wrap) {
+  const s = wrap.__s, wv = wrap.__wv;
+  if (!wv) return;
+  // Come back to the page the user had open in this column, not its front page.
+  try { const u = wv.getURL(); if (/^https?:/.test(u)) s.resumeUrl = u; } catch (_) {}
+  s.resumed = s.touched && s.resumeUrl !== s.homeUrl && s.resumeUrl !== wrap.__col.url;
+  wrap.__wv = null;
+  s.loaded = false; s.wanted = false; s.deep = false; s.holdUntil = 0; s.leftAt = null;
+  wv.remove(); // destroys the guest page and frees its memory
+  setLoading(wrap, false);
+  wrap.__updateNavButtons();
+}
+
+function mountGuest(wrap, delay = 0) {
+  const s = wrap.__s, col = wrap.__col;
+  if (s.loaded || !col.url) return;
+  s.loaded = true;
+  s.wanted = false;
+  if (!s.onScreen) s.leftAt = Date.now(); // loaded ahead of time: same clock as one that left
+  clearColumnError(wrap);
+  setLoading(wrap, true);
+  const wv = wrap.__wv = document.createElement('webview');
+  wv.setAttribute('partition', partitionFor(activeAccountId)); // this window's account session
+  wv.setAttribute('allowpopups', 'true');
+  if (video4k) wv.setAttribute('webpreferences', 'xdeck4k=yes');
+  wv.setAttribute('preload', new URL('webview-preload.js', location.href).toString());
+  const live = () => wrap.__wv === wv; // events of a page already let go are ignored
+
+  wv.addEventListener('ipc-message', (e) => {
+    if (e.channel === 'open-image' && e.args[0]) openLightbox(e.args[0]);
+    else if (e.channel === 'xdeck-back') wrap.__back();
+    else if (e.channel === 'xdeck-active') {
+      setActiveCol(col);
+      // Where the column's address led (/b may turn into /b/home) before the user went anywhere.
+      if (!s.touched) { s.touched = true; try { s.homeUrl = wv.getURL(); } catch (_) {} }
+    }
+    else if (e.channel === 'xdeck-probe' && e.args[0] && probes.has(e.args[0].id)) probes.get(e.args[0].id)(e.args[0]);
+  });
+  // HTML5 fullscreen (video expand button): a webview only fullscreens within
+  // its own bounds, so promote it to cover the whole window for the duration.
+  wv.addEventListener('enter-html-full-screen', () => wv.classList.add('wv-fullscreen'));
+  wv.addEventListener('leave-html-full-screen', () => wv.classList.remove('wv-fullscreen'));
+  wv.addEventListener('dom-ready', () => {
+    if (!live()) return;
+    wv.insertCSS(columnCSS(navHiddenFor(col))).catch(() => {});
+    wv.__domReady = true;
+    wv.__zoom = undefined;      // new document: zoom + guard must be re-applied
+    wv.__guardMode = undefined;
+    applyColumnZoom(wv, col.width || DEFAULT_WIDTH);
+    applyGuard(wrap);
+    wrap.__updateNavButtons();
+    if (focusWhenReady === col) {
+      focusWhenReady = null;
+      const at = document.activeElement;
+      if (activeCol === col && (at === document.body || (at && at.closest('.colnav-item')))) wv.focus();
     }
   });
+  wv.addEventListener('did-stop-loading', () => { if (live()) setLoading(wrap, false); });
+  wv.addEventListener('did-navigate', (e) => {
+    if (!live()) return;
+    const code = e.httpResponseCode;
+    if (code === 429) columnFailed(wrap, 'X 暂时限流', 429);
+    else if (code >= 500) columnFailed(wrap, `X 服务器出错（${code}）`, code);
+    else { s.failures = 0; clearColumnError(wrap); }
+  });
+  wv.addEventListener('did-fail-load', (e) => {
+    if (!live() || !e.isMainFrame || e.errorCode === -3) return; // -3: replaced by a newer navigation
+    columnFailed(wrap, navigator.onLine ? '页面没打开' : '网络断了');
+  });
+  wv.addEventListener('render-process-gone', () => {
+    if (!live()) return;
+    unmountGuest(wrap);
+    if (s.mayRevive(Date.now())) { s.wanted = s.onScreen; scheduleLifecycle(500); }
+    else { s.stopped = true; showColumnError(wrap, '这一列反复崩溃'); }
+  });
 
-  syncNav();
+  // In-column navigation (clicking tweets, profiles, lists, etc.) is browsing
+  // and must NOT overwrite the column's defined URL.
+  const syncState = () => {
+    if (!live()) return;
+    wrap.__updateNavButtons();
+    // Auto-name only if title was not manually set or empty
+    if (col.manualTitle || col.title || !/^https?:/.test(wv.getURL() || '')) return;
+    const t = cleanPageTitle(wv.getTitle());
+    if (t) setColumnTitle(col, t, false);
+  };
+  wv.addEventListener('did-navigate', syncState);
+  wv.addEventListener('did-navigate-in-page', syncState);
+  wv.addEventListener('page-title-updated', syncState);
+
+  setTimeout(() => {
+    if (!live() || !wrap.isConnected) return;
+    if (!s.resumeUrl) s.resumed = s.touched = false;
+    wv.setAttribute('src', s.resumeUrl || col.url); // read late: may have been edited while queued
+    s.resumeUrl = null;
+    wrap.insertBefore(wv, wrap.querySelector('.resizer'));
+  }, delay);
+}
+// "(3) Home / X" -> "Home"
+function cleanPageTitle(t) {
+  return (t || '').replace(/^\(\d+\+?\)\s*/, '').replace(/\s*[\/|]\s*X\s*$/i, '').trim();
+}
+
+function refreshColumn(wrap, auto = false) {
+  const s = wrap.__s, wv = wrap.__wv;
+  if (!auto) { s.failures = 0; s.stopped = false; }
+  if (!wv) { s.wanted = true; scheduleLifecycle(0); return; }
+  const failed = !!wrap.querySelector('.col-error');
+  clearColumnError(wrap);
+  setLoading(wrap, true);
+  try {
+    if (failed) wv.loadURL(wv.getURL() || wrap.__col.url).catch(() => {}); // reload() of a failed first load does nothing
+    else wv.reload();
+  } catch (_) { /* still attaching: it is loading already */ }
+}
+// Reload what is on screen; drop what is not, so it comes back fresh when seen.
+function refreshAllColumns() {
+  let k = 0;
+  [...deck.children].sort((a, b) => columns.indexOf(a.__col) - columns.indexOf(b.__col)).forEach((wrap) => {
+    if (wrap.__s.onScreen) setTimeout(() => { if (wrap.isConnected) refreshColumn(wrap); }, 120 * k++);
+    else if (wrap.__s.loaded && !wrap.hidden) { wrap.__s.deep = true; tryRelease(wrap); }
+  });
 }
 
 function buildColumn(col) {
   const wrap = document.createElement('div');
   wrap.className = 'column';
   wrap.__col = col; // lets the sidebar map a column object back to its DOM node
+  wrap.__wv = null;
+  wrap.__s = newColumnState();
   wrap.addEventListener('mousedown', () => setActiveCol(col), true);
+  wrap.addEventListener('focus', () => setActiveCol(col), true); // the keyboard went into the page
 
   wrap.style.flex = '0 0 auto';
   wrap.style.width = (col.width || DEFAULT_WIDTH) + 'px';
@@ -890,76 +1045,20 @@ function buildColumn(col) {
   title.title = '双击重命名';
   attachHeadRename(title, col); // double-click to rename (synced with the sidebar)
 
-  const wv = document.createElement('webview');
-  wv.dataset.url = col.url; // src is set later, staggered, in render()
-  wv.setAttribute('partition', partitionFor(activeAccountId)); // this window's account session
-  wv.setAttribute('allowpopups', 'true');
-  // Intercept tweet-photo clicks inside the page → window-wide lightbox.
-  wv.setAttribute('preload', new URL('webview-preload.js', location.href).toString());
-  wv.addEventListener('ipc-message', (e) => {
-    if (e.channel === 'open-image' && e.args[0]) openLightbox(e.args[0]);
-  });
-  // HTML5 fullscreen (video expand button): a webview only fullscreens within
-  // its own bounds, so promote it to cover the whole window for the duration.
-  wv.addEventListener('enter-html-full-screen', () => wv.classList.add('wv-fullscreen'));
-  wv.addEventListener('leave-html-full-screen', () => wv.classList.remove('wv-fullscreen'));
-  wv.addEventListener('dom-ready', () => {
-    wv.insertCSS(columnCSS(navHiddenFor(col)));
-    wv.__domReady = true;
-    wv.__zoom = undefined;      // new document: zoom + guard must be re-applied
-    wv.__guardMode = undefined;
-    wv.__guardPending = undefined;
-    applyColumnZoom(wv, col.width || DEFAULT_WIDTH);
-    applyMediaGuard(wv, guardModeFor(wv));
-  });
-
-  // In-column navigation (clicking tweets, profiles, lists, etc.) is browsing
-  // and must NOT overwrite the column's defined URL.
-  const syncState = () => {
-    const url = wv.getURL();
-    if (!url || !/^https?:/.test(url)) return;
-    // Auto-name only if title was not manually set or empty
-    if (!col.manualTitle && !col.title) {
-      const t = (wv.getTitle() || '')
-        .replace(/^\(\d+\+?\)\s*/, '')   // drop unread-count prefix like "(3) "
-        .replace(/\s*[\/|]\s*X\s*$/i, '') // drop trailing " / X"
-        .trim();
-      if (t && t !== col.title) {
-        col.title = t; title.textContent = t;
-        const nav = navItems.get(col); if (nav) nav.el.title = t;
-        saveColumns();
-      }
-    }
-  };
-  wv.addEventListener('did-navigate', syncState);
-  wv.addEventListener('did-navigate-in-page', syncState);
-  wv.addEventListener('page-title-updated', syncState);
-
   // Back/forward appear only when there is history; refresh + more stay.
   const secondary = document.createElement('span');
   secondary.className = 'secondary';
-
-  const backBtn = mkBtn(ICONS.back, '后退', () => {
-    if (typeof wv.canGoBack === 'function' && wv.canGoBack()) wv.goBack();
-  });
-  const fwdBtn = mkBtn(ICONS.forward, '前进', () => {
-    if (typeof wv.canGoForward === 'function' && wv.canGoForward()) wv.goForward();
-  });
-
-  const updateNavButtons = () => {
-    // canGoBack/canGoForward throw if the webview isn't attached/dom-ready yet.
-    let back = false, fwd = false;
-    try { back = typeof wv.canGoBack === 'function' && wv.canGoBack(); } catch (_) {}
-    try { fwd = typeof wv.canGoForward === 'function' && wv.canGoForward(); } catch (_) {}
-    backBtn.hidden = !back;
-    fwdBtn.hidden = !fwd;
+  // Every webview method throws until the page is attached and ready.
+  const ask = (fn) => { try { return !!(wrap.__wv && wrap.__wv[fn]()); } catch (_) { return false; } };
+  // A page that was let go and reopened has no history: back means the column's own page.
+  wrap.__back = () => { if (ask('canGoBack')) wrap.__wv.goBack(); else if (wrap.__s.resumed) goColumnHome(wrap); };
+  const backBtn = mkBtn(ICONS.back, '后退', () => wrap.__back());
+  const fwdBtn = mkBtn(ICONS.forward, '前进', () => { if (ask('canGoForward')) wrap.__wv.goForward(); });
+  wrap.__updateNavButtons = () => {
+    backBtn.hidden = !(wrap.__wv && (ask('canGoBack') || wrap.__s.resumed));
+    fwdBtn.hidden = !ask('canGoForward');
   };
-
-  wv.addEventListener('did-navigate', updateNavButtons);
-  wv.addEventListener('did-navigate-in-page', updateNavButtons);
-  wv.addEventListener('dom-ready', updateNavButtons);
-  updateNavButtons();
-
+  wrap.__updateNavButtons();
   secondary.append(backBtn, fwdBtn);
 
   const moreBtn = mkBtn(ICONS.more, '更多', () => {
@@ -968,9 +1067,9 @@ function buildColumn(col) {
       { label: '显示 X 导航栏', icon: ICONS.nav, checked: !navHiddenFor(col), onClick: () => {
         col.hideNav = !navHiddenFor(col);
         saveColumns();
-        reloadWebview(wv, col);
+        refreshColumn(wrap);
       } },
-      { label: '回到本列首页', icon: ICONS.home, onClick: () => { try { wv.loadURL(col.url); } catch (_) {} } },
+      { label: '回到本列首页', icon: ICONS.home, onClick: () => goColumnHome(wrap) },
       { sep: true },
       i > 0 ? { label: '左移', icon: ICONS.left, onClick: () => move(col, -1) } : null,
       i < columns.length - 1 ? { label: '右移', icon: ICONS.right, onClick: () => move(col, 1) } : null,
@@ -978,15 +1077,24 @@ function buildColumn(col) {
       { label: '删除', icon: ICONS.trash, danger: true, onClick: () => removeCol(col) },
     ], 'below');
   });
-
-  head.append(dot, title, secondary, mkBtn(ICONS.reload, '刷新', () => reloadWebview(wv, col)), moreBtn);
+  const reloadBtn = mkBtn(ICONS.reload, '刷新', () => refreshColumn(wrap));
+  reloadBtn.classList.add('col-reload');
+  head.append(dot, title, secondary, reloadBtn, moreBtn);
 
   const resizer = document.createElement('div');
   resizer.className = 'resizer';
   attachResize(resizer, wrap, col);
 
-  wrap.append(head, wv, resizer);
+  wrap.append(head, resizer);
+  onScreenObserver.observe(wrap);
   return wrap;
+}
+function goColumnHome(wrap) {
+  wrap.__s.resumeUrl = null;
+  wrap.__s.resumed = wrap.__s.touched = false;
+  if (!wrap.__wv) { if (wrap.__s.onScreen) refreshColumn(wrap); return; }
+  clearColumnError(wrap);
+  try { wrap.__wv.loadURL(wrap.__col.url).catch(() => {}); } catch (_) {}
 }
 
 function mkBtn(svg, tip, onClick) {
@@ -1007,7 +1115,7 @@ function attachResize(handle, wrap, col) {
     const startW = wrap.getBoundingClientRect().width;
     document.body.classList.add('resizing');
 
-    const wv = wrap.querySelector('webview');
+    const wv = wrap.__wv;
     const onMove = (ev) => {
       let w = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startW + (ev.clientX - startX)));
       wrap.style.width = w + 'px';
@@ -1028,6 +1136,7 @@ function attachResize(handle, wrap, col) {
 }
 
 // ---- Reorder / remove / add ----
+const UNDO_MS = 6000;
 function move(col, dir) {
   const idx = columns.indexOf(col);
   const j = idx + dir;
@@ -1036,7 +1145,7 @@ function move(col, dir) {
   syncDefaultOrder();
   saveColumns();
   reorderDeck();
-  renderColNav();
+  reorderNavTiles();
 }
 // Add/remove touch only the affected column. A full render() would tear
 // down and reload every webview (4 X pages) for a one-column change.
@@ -1045,11 +1154,41 @@ function removeCol(col) {
   if (i < 0) return;
   columns.splice(i, 1);
   const wrap = wrapForCol(col);
-  if (wrap) wrap.remove();
+  // Only hidden at first, so that undo brings back the very same page. Then gone.
+  if (wrap) {
+    wrap.hidden = true;
+    wrap.__s.wanted = false;
+    try { if (wrap.__wv) wrap.__wv.setAudioMuted(true); } catch (_) {}
+    wrap.__purge = setTimeout(() => { onScreenObserver.unobserve(wrap); clearTimeout(wrap.__s.retryTimer); wrap.remove(); }, UNDO_MS + 1000);
+  }
   syncDeckOrder();
   saveColumns();
   renderColNav();
-  scheduleWebviewPowerUpdate(0);
+  const account = activeAccountId;
+  showToast(`已删除「${col.title || col.url}」`, { label: '撤销', onClick: () => {
+    if (account !== activeAccountId || columns.includes(col)) return;
+    insertColumn(col, Math.min(i, columns.length));
+  } });
+  // Deleted from the keyboard: stay in the rail instead of losing the focus.
+  // After the menu has closed, which hands the focus back to the deleted column.
+  setTimeout(() => {
+    const at = document.activeElement, next = navItems.get(columns[Math.min(i, columns.length - 1)]);
+    if (next && (at === document.body || (wrap && wrap.contains(at)))) next.el.focus();
+  }, 0);
+}
+function insertColumn(col, at) {
+  columns.splice(at, 0, col);
+  const old = wrapForCol(col); // being undeleted
+  if (old) {
+    clearTimeout(old.__purge);
+    old.hidden = false;
+    try { if (old.__wv) old.__wv.setAudioMuted(false); } catch (_) {}
+  } else deck.appendChild(buildColumn(col)); // CSS order puts it in place, see syncDeckOrder
+  if (fitted) fitWidthsInto(columns, appConfig.fitCols || FIT_VISIBLE_COLUMNS);
+  saveColumns();
+  renderColNav();
+  updateColumnStyles();
+  jumpToColumn(col);
 }
 function addColumn(col) {
   const c = { width: DEFAULT_WIDTH, ...col };
@@ -1057,13 +1196,7 @@ function addColumn(col) {
     const others = columns[0];
     c.width = (others && others.width) || c.width;
   }
-  columns.push(c);
-  deck.appendChild(buildColumn(c));
-  saveColumns();
-  renderColNav();
-  updateColumnStyles();
-  scheduleWebviewPowerUpdate(0);
-  jumpToColumn(c);
+  insertColumn(c, columns.length);
 }
 
 // ---- Column sidebar (list: click to jump, double-click rename, drag reorder) ----
@@ -1142,7 +1275,7 @@ function syncDeckOrder() {
     if (i >= 0) child.style.order = String(i);
   }
 }
-function reorderDeck() { syncDeckOrder(); scheduleWebviewPowerUpdate(); }
+function reorderDeck() { syncDeckOrder(); }
 
 function renderColNav() {
   if (!navListEl) return;
@@ -1156,6 +1289,13 @@ function renderColNav() {
     const item = document.createElement('div');
     item.className = 'colnav-item';
     item.setAttribute('role', 'tab');
+    item.tabIndex = 0;
+    item.addEventListener('keydown', (e) => onTileKey(e, col));
+    // Resting on an icon usually ends in a click: start loading that column.
+    let rest = null;
+    // (a move, not an enter: the rail is rebuilt under a resting mouse too)
+    item.addEventListener('pointermove', () => { if (!rest) rest = setTimeout(() => wantColumn(col), 120); });
+    item.addEventListener('pointerleave', () => { clearTimeout(rest); rest = null; });
     const name = col.title || col.url;
     item.title = name + (i < 9 ? '  ⌘' + (i + 1) : '');
     item.setAttribute('aria-label', name);
@@ -1178,15 +1318,27 @@ function renderColNav() {
   if (ind.classList.contains('instant')) requestAnimationFrame(() => ind.classList.remove('instant'));
 }
 
+// Enter/Space opens, arrows move, Alt+arrows reorder.
+function onTileKey(e, col) {
+  const i = columns.indexOf(col);
+  const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jumpToColumn(col); return; }
+  if (!step || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  if (e.altKey) move(col, step);
+  const target = navItems.get(e.altKey ? col : columns[i + step]);
+  if (target) target.el.focus();
+}
+
 function syncNav() {
   let activeEl = null;
   navItems.forEach((nav, col) => {
     const wrap = wrapForCol(col);
-    const wv = wrap && wrap.querySelector('webview');
     const on = col === activeCol;
     if (on) activeEl = nav.el;
     if (nav.el.classList.contains('active') !== on) nav.el.classList.toggle('active', on);
-    const sus = !!(lowPowerMode && wv && wv.dataset.loaded !== '1');
+    if (nav.el.getAttribute('aria-selected') !== String(on)) nav.el.setAttribute('aria-selected', String(on));
+    const sus = !!(lowPowerMode && wrap && !wrap.__s.loaded);
     if (nav.el.classList.contains('suspended') !== sus) nav.el.classList.toggle('suspended', sus);
   });
   const ind = document.getElementById('navIndicator');
@@ -1196,8 +1348,17 @@ function syncNav() {
   // pill targets the tile's final slot and springs there alongside it.
   if (activeEl) ind.style.transform = 'translateY(' + activeEl.offsetTop + 'px)';
 }
-function setActiveCol(col) { activeCol = col; syncNav(); scheduleWebviewPowerUpdate(); }
+function setActiveCol(col) { if (activeCol !== col) { activeCol = col; syncNav(); } }
 
+let focusWhenReady = null; // column jumped to whose page was still loading
+
+// Start loading a column before it is on screen.
+function wantColumn(col) {
+  const wrap = wrapForCol(col);
+  if (!wrap || wrap.__s.loaded) return;
+  wrap.__s.wanted = true;
+  scheduleLifecycle(0);
+}
 function jumpToColumn(col) {
   const wrap = wrapForCol(col);
   if (!wrap) return;
@@ -1208,9 +1369,13 @@ function jumpToColumn(col) {
   wrap.classList.add('flash');
   clearTimeout(wrap.__flashT);
   wrap.__flashT = setTimeout(() => wrap.classList.remove('flash'), cssMs('--dur-flash') + 50);
-  scheduleWebviewPowerUpdate(0);
-  const wv = wrap.querySelector('webview');
-  if (wv) { try { wv.focus(); } catch (_) {} }
+  wantColumn(col);
+  focusWhenReady = null;
+  if (wrap.__wv && wrap.__wv.__domReady) { try { wrap.__wv.focus(); } catch (_) {} return; }
+  // Not there yet: keys must not keep going to the page that is scrolling away.
+  focusWhenReady = col;
+  const at = document.activeElement;
+  if (at && at.tagName === 'WEBVIEW') at.blur();
 }
 
 // Shared inline-rename used by both the header title and the sidebar label.
@@ -1221,6 +1386,7 @@ function startInlineRename(el, col, restoreText) {
   let cancelled = false;
   const onKey = (ev) => {
     ev.stopPropagation();
+    if (ev.isComposing) return; // Enter / Esc belong to the input method
     if (ev.key === 'Enter') { ev.preventDefault(); el.blur(); }
     else if (ev.key === 'Escape') { ev.preventDefault(); cancelled = true; el.blur(); }
   };
@@ -1348,13 +1514,23 @@ function ensureLightbox() {
 function openLightbox(src) {
   const lb = ensureLightbox();
   clearTimeout(lb.__t);
-  lb.querySelector('img').src = hiResImageURL(src);
+  if (!lb.classList.contains('open')) lb.__from = document.activeElement;
+  const img = lb.querySelector('img');
+  const full = hiResImageURL(src);
+  img.src = src;
+  if (full !== src) {
+    const hi = new Image();
+    hi.onload = () => { if (lb.classList.contains('open') && img.src === src) img.src = full; };
+    hi.src = full;
+  }
   lb.classList.add('open');
   lb.classList.remove('zoomed');
   lb.focus();
 }
 function closeLightbox() {
   if (!lightboxEl) return;
+  const at = document.activeElement; // elsewhere by now (jumped to another column): leave it there
+  if (lightboxEl.classList.contains('open') && lightboxEl.__from && lightboxEl.__from.isConnected && (at === document.body || lightboxEl.contains(at) || at === lightboxEl.__from)) lightboxEl.__from.focus({ preventScroll: true });
   lightboxEl.classList.remove('open', 'zoomed');
   clearTimeout(lightboxEl.__t);
   lightboxEl.__t = setTimeout(() => {
@@ -1392,7 +1568,7 @@ function openDialog(idx) {
   if (useCurrentUrlBtn) {
     if (editIndex !== null) {
       const wrap = wrapForCol(columns[editIndex]);
-      const wv = wrap ? wrap.querySelector('webview') : null;
+      const wv = wrap ? wrap.__wv : null;
       // getURL throws until the webview is dom-ready (queued or suspended column)
       let curUrl = null;
       try { curUrl = wv && wv.__domReady ? wv.getURL() : null; } catch (_) {}
@@ -1400,7 +1576,7 @@ function openDialog(idx) {
         useCurrentUrlBtn.style.display = 'inline-flex';
         useCurrentUrlBtn.onclick = () => {
           urlInput.value = curUrl;
-          const curTitle = (wv.getTitle() || '').replace(/^\(\d+\+?\)\s*/, '').replace(/\s*[\/|]\s*X\s*$/i, '').trim();
+          const curTitle = cleanPageTitle(wv.getTitle());
           if (curTitle && !titleInput.value) titleInput.value = curTitle;
         };
       } else {
@@ -1427,11 +1603,7 @@ document.getElementById('dlgSave').onclick = () => {
     col.url = url;
     setColumnTitle(col, title, true);
     const wrap = wrapForCol(col);
-    const wv = wrap && wrap.querySelector('webview');
-    if (wv && urlChanged) {
-      wv.dataset.url = url;
-      if (wv.dataset.loaded === '1') { try { wv.loadURL(url); } catch (_) {} }
-    }
+    if (wrap && urlChanged) goColumnHome(wrap);
   }
   dlg.close();
 };
@@ -1458,6 +1630,16 @@ document.getElementById('listSave').onclick = () => {
   addColumn({ title: listTitleInput.value.trim() || 'X 列表', url });
   listDlg.close();
 };
+
+// Enter in a dialog's text field = its primary button. An Enter that confirms a
+// pinyin candidate is not a submit.
+[[dlg, 'dlgSave'], [listDlg, 'listSave']].forEach(([d, save]) => {
+  d.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT') return;
+    e.preventDefault();
+    document.getElementById(save).click();
+  });
+});
 
 // ---- Default Columns Management (每次默认打开的列设置) ----
 const defaultColsDlg = document.getElementById('defaultColsDialog');
@@ -1681,16 +1863,33 @@ window.addEventListener('resize', () => {
   refitTimer = setTimeout(() => fitColumnsToViewport(appConfig.fitCols), 120);
 });
 
-if (window.electronAPI && typeof window.electronAPI.onWindowFocusChanged === 'function') {
-  window.electronAPI.onWindowFocusChanged((focused) => {
-    windowFocused = focused;
-    scheduleWebviewPowerUpdate(focused ? 120 : 0);
-  });
+document.addEventListener('visibilitychange', () => {
+  hiddenAt = document.hidden ? Date.now() : null;
+  applyGuards();
+  scheduleLifecycle(document.hidden ? 0 : 50);
+});
+let onlineTimer = null;
+// Back online: retry failed columns now instead of waiting out the delay.
+window.addEventListener('online', () => {
+  clearTimeout(onlineTimer); // Wi-Fi coming and going fires this many times
+  onlineTimer = setTimeout(() => {
+    [...deck.children].filter((w) => w.querySelector('.col-error') && w.__s.onScreen && !w.__s.stopped && w.__s.failCode !== 429)
+      .forEach((w, k) => setTimeout(() => {
+        if (!w.isConnected || !w.querySelector('.col-error')) return;
+        w.__s.failures = 0; // a new network: all the retries again
+        refreshColumn(w, true);
+      }, k * 600));
+  }, 1500);
+});
+if (isElectron && window.electronAPI.onCommand) {
+  const commands = {
+    'refresh-column': () => { const w = wrapForCol(activeCol || columns[0]); if (w) refreshColumn(w); },
+    'refresh-all': refreshAllColumns,
+    'add-column': () => { if (!document.querySelector('dialog[open]')) openDialog(); },
+    'default-columns': () => { if (!document.querySelector('dialog[open]')) openDefaultColsDialog(); },
+  };
+  window.electronAPI.onCommand((name) => { if (commands[name]) commands[name](); });
 }
-document.addEventListener('visibilitychange', () => scheduleWebviewPowerUpdate(document.hidden ? 0 : 120));
-
-deck.addEventListener('scroll', () => scheduleWebviewPowerUpdate());
-window.addEventListener('resize', () => scheduleWebviewPowerUpdate());
 
 // Global support for mouse side back/forward buttons in the main window
 window.addEventListener('mousedown', (e) => {

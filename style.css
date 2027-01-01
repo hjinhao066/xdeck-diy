@@ -30,10 +30,10 @@
 :root,
 :root[data-theme="dark"] {
   --app-bg: #000000;
-  --rail-bg: #0b0c0e;
+  --rail-bg: #000000;
   --card: #000000;
   --card-head: #000000;
-  --menu-bg: #17191c;
+  --menu-bg: #181818;
   --tile-hover: rgba(255, 255, 255, 0.07);
   --tile-active: rgba(255, 255, 255, 0.13);
   --danger: #f4475c;
@@ -86,18 +86,18 @@
     --pop-scale: 1;
     --pop-scale-out: 1;
   }
-  .rail-btn svg.swap-in, .rail-btn svg.spin-once { animation: none; }
+  .rail-btn svg.swap-in, .rail-btn svg.spin-once, .column.loading .col-reload svg { animation: none; }
 }
 
 html, body {
   height: 100%;
-  background: var(--app-bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
+html { background: var(--app-bg); } /* once: a second one on body cost ~30 MB of tiles */
 body { display: flex; }
 
 /* ===== Left rail: one tile per column, utilities at the bottom ===== */
@@ -107,6 +107,7 @@ body { display: flex; }
   display: flex; flex-direction: column; align-items: center;
   background: var(--rail-bg);
   border-right: 1px solid var(--hairline);
+  z-index: 10; will-change: transform; /* own 72px-wide layer, see #deck; its popout stays above the deck */
   padding-top: 14px;
   -webkit-app-region: drag; /* empty areas drag the window */
 }
@@ -321,7 +322,8 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
   display: flex;
   overflow-x: auto;
   overflow-y: hidden;
-  background: var(--app-bg);
+  /* No background here or on loaded columns: the X pages cover it anyway, and
+     an empty layer needs no tiles (a painted one took ~50 MB of GPU memory). */
 }
 #deck::-webkit-scrollbar { height: 14px; }
 #deck::-webkit-scrollbar-track { background: transparent; }
@@ -341,8 +343,16 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
   flex-direction: column;
   height: 100%;
   flex: 0 0 auto;
-  background: var(--card);
-  border-right: 1px solid var(--hairline); /* seamless hairline divider */
+}
+.column[hidden] { display: none; }
+.column.loading, .column:not(:has(webview)) { background: var(--card); }
+/* Hairline between columns, on its own 1px layer: as a border it made every
+   tile behind the X pages non-solid, ~50 MB of GPU memory for a grey line. */
+.column::before {
+  content: ""; position: absolute; top: 0; right: 0; z-index: 2;
+  width: 1px; height: 100%;
+  background: var(--hairline); pointer-events: none;
+  will-change: transform;
 }
 
 .col-head {
@@ -354,6 +364,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
   background: var(--card-head);
   border-bottom: 1px solid var(--hairline);
   -webkit-app-region: no-drag;
+  will-change: transform; /* own small layer, see #deck */
 }
 .col-head .dot {
   width: 18px; height: 18px; margin-right: 9px; flex: 0 0 auto;
@@ -362,13 +373,6 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 }
 .col-head .dot svg { width: 17px; height: 17px; stroke-width: 2; }
 .col-head .dot svg { transition: opacity var(--dur-fade-2) var(--ease-out); }
-.column.suspended .col-head .dot svg { opacity: 0.45; }
-.column.suspended::after {
-  content: "已暂停 · 低电量模式";
-  flex: 1;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-size: 13px;
-}
 .col-head .title {
   flex: 1;
   font-size: 15px;
@@ -416,7 +420,18 @@ body.reordering, body.reordering * { cursor: grabbing !important; }
 .icon-btn svg { width: 17px; height: 17px; display: block; stroke-width: 1.9; }
 
 .column webview { flex: 1; width: 100%; border: none; }
-.column webview.suspended { display: none; }
+
+/* Page loading: the column's own refresh icon turns, nothing else moves. */
+.column.loading .col-head > .col-reload { opacity: 1; }
+.column.loading .col-reload svg { animation: spinOnce 900ms linear infinite; }
+
+/* Page could not be shown: says why, and covers the blank page. */
+.col-error {
+  position: absolute; inset: 45px 0 0; z-index: 4;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: 0 24px; text-align: center;
+  background: var(--card); color: var(--text); font-size: 14px;
+}
 /* Guest page went HTML5-fullscreen (e.g. video player): cover the window. */
 .column webview.wv-fullscreen {
   position: fixed;
@@ -594,7 +609,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: c
 .default-col-num {
   font-size: 13px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--text);
+  opacity: 0.75;
   width: 22px;
   text-align: center;
   flex: 0 0 22px;
@@ -628,12 +644,12 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: c
 .default-col-btns {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   flex: 0 0 auto;
 }
 .default-col-btns .icon-btn {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 6px;
   font-size: 11px;
 }
@@ -651,6 +667,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: c
 /* ===== Deck Toast Notification ===== */
 #deckToast {
   position: fixed;
+  display: flex; align-items: center; max-width: min(560px, calc(100vw - 32px)); box-sizing: border-box;
+  visibility: hidden; /* its button must not take focus while it is gone */
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%) translateY(20px);
@@ -664,11 +682,28 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: c
   box-shadow: 0 10px 30px rgba(0,0,0,0.5);
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--dur-fade-2) var(--ease-in), transform var(--dur-move-2) var(--ease-in);
+  transition: opacity var(--dur-fade-2) var(--ease-in), transform var(--dur-move-2) var(--ease-in), visibility 0s linear var(--dur-move-2);
   z-index: 9999;
 }
+#deckToast.show.has-action { pointer-events: auto; }
+#deckToast .toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#deckToast .toast-btn {
+  flex: none;
+  margin: -4px -10px -4px 12px; padding: 4px 10px;
+  border: none; border-radius: 999px; background: transparent;
+  color: var(--accent); font: inherit; cursor: pointer;
+}
 #deckToast.show {
+  visibility: visible;
   opacity: 1;
   transform: translateX(-50%) translateY(0);
   transition: opacity var(--dur-fade-3) var(--ease-out), transform var(--dur-move-3) var(--ease-spring);
 }
+
+/* ===== Keyboard focus ===== */
+.colnav-item:focus { outline: none; }
+.colnav-item:focus-visible .cn-icon,
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pop-menu:focus { outline: none; }
+.pop-item:focus-visible { outline-offset: -2px; }
+.col-head:has(:focus-visible) > .icon-btn { opacity: 1; }
