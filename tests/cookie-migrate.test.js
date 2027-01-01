@@ -61,7 +61,7 @@ const ROWS = [['auth_token', 'A'], ['ct0', 'C']];
   { // the old version was killed while writing: the backup must be whole by itself
     const p = profile(Array.from({ length: 200 }, (_, i) => ['c' + i, 'v'])); const jf = p.file + '-journal';
     const child = spawnSync(process.execPath, ['-e', `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(${JSON.stringify(p.file)}); db.exec('pragma cache_size=1; begin; delete from cookies; '); for (let i = 0; i < 4000; i++) db.exec("insert into cookies values ('.x.com','','z" + i + "','" + 'y'.repeat(300) + "','/',${FAR},1,1,1,0)"); process.kill(process.pid, 'SIGKILL');`]);
-    assert.equal(child.signal, 'SIGKILL'); assert.ok(fs.statSync(jf).size > 0, 'a hot journal was left');
+    assert.ok(child.signal === 'SIGKILL' || (process.platform === 'win32' && child.status === 1), 'killed'); assert.ok(fs.statSync(jf).size > 0, 'a hot journal was left');
     const { jobs } = readOldCookies(p.dir); assert.equal(jobs[0].cookies.length, 200);
     const alone = path.join(p.dir, 'alone'); fs.copyFileSync(p.backup, alone); assert.equal(count(alone), 200);
   }

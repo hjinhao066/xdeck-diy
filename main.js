@@ -153,7 +153,7 @@ function buildMenu() {
     else w.webContents.setZoomLevel(step === null ? 0 : w.webContents.getZoomLevel() + step);
   };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(isMac ? [{ role: 'appMenu' }] : []),
+    isMac ? { role: 'appMenu' } : { label: '文件', submenu: [{ role: 'quit', label: '退出' }] },
     { role: 'editMenu', label: '编辑' },
     { label: '列', submenu: [
       { label: '刷新当前列', accelerator: 'CmdOrCtrl+R', click: refresh('refresh-column') },

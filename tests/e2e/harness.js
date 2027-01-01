@@ -113,9 +113,11 @@ async function startApp({ site, columns, profile, config = {}, app, inspect }) {
       try { return await p.eval(`(async () => { const electron = process.mainModule.require('electron'); ${code} })()`); } finally { p.close(); }
     },
     quit: async () => {
-      deck.close();
       const gone = new Promise((r) => proc.once('exit', r));
-      if (proc.exitCode === null) { proc.kill('SIGTERM'); await Promise.race([gone, sleep(6000)]); }
+      // Windows has no SIGTERM: a kill there is always a hard one, so close the window.
+      if (process.platform === 'win32') await Promise.race([deck.eval('window.close()').catch(() => {}), sleep(500)]);
+      deck.close();
+      if (proc.exitCode === null) { if (process.platform !== 'win32') proc.kill('SIGTERM'); await Promise.race([gone, sleep(6000)]); }
       if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     },
     dispose: () => { if (dir.startsWith(os.tmpdir()) && path.basename(dir).startsWith('xdeck-e2e-')) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); },
@@ -133,4 +135,15 @@ function suite(name) {
     done() { console.log(`${name}: ${n - fails.length}/${n} passed`); process.exitCode = fails.length ? 1 : 0; },
   };
 }
-module.exports = { startSite, startApp, Page, suite, until, sleep, ROOT };
+// [{ pid, ppid, cmd }] of everything running.
+function processes() {
+  const { execFileSync } = require('node:child_process'); const opt = { maxBuffer: 1 << 27, encoding: 'utf8' };
+  if (process.platform === 'win32') {
+    const json = execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress"], opt);
+    return [].concat(JSON.parse(json || '[]')).map((p) => ({ pid: p.ProcessId, ppid: p.ParentProcessId, cmd: p.CommandLine || '' }));
+  }
+  return execFileSync('ps', ['-axo', 'pid=,ppid=,command='], opt).split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] }));
+}
+// Where Chromium keeps the cookies of an account.
+const cookieFile = (dir, name = 'x') => path.join(dir, 'Partitions', name, ...(process.platform === 'win32' ? ['Network'] : []), 'Cookies');
+module.exports = { startSite, startApp, Page, suite, until, sleep, processes, cookieFile, ROOT };

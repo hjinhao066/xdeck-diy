@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Read renderer.js and verify DEFAULT_COLUMNS
-const rendererContent = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf-8');
+const rendererContent = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf-8').replace(/\r\n/g, '\n'); // git on Windows may add CR
 
 // Match DEFAULT_COLUMNS array
 const match = rendererContent.match(/const DEFAULT_COLUMNS = (\[[\s\S]*?\]);/);

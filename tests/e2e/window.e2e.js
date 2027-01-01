@@ -5,7 +5,7 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
 (async () => {
   const t = suite('window'); const site = await startSite();
   const C = Array.from({ length: 12 }, (_, i) => '/w' + i);
-  const saved = { x: 60, y: 60, width: 1100, height: 700 };
+  const saved = { x: 30, y: 40, width: 900, height: 620 }; // fits the smallest display
   const app = await startApp({ site, columns: C, config: { window: saved }, inspect: true }); const { deck } = app;
   const command = (n) => app.main(`electron.BrowserWindow.getAllWindows()[0].webContents.send('command', '${n}');`);
   await until(() => site.hits['/w2'], 'load'); await sleep(600);
@@ -19,7 +19,7 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
   });
   await t.test('menu: nothing of the standard one is missing', async () => {
     const roles = await app.main("const all = (m) => m.items.flatMap((i) => [i.role || i.label, ...(i.submenu ? all(i.submenu) : [])]); return all(electron.Menu.getApplicationMenu()).map((r) => String(r).toLowerCase());");
-    for (const want of ['close', 'minimize', 'togglefullscreen', 'quit', 'hide', 'copy', 'paste', 'selectall', 'undo', '放大字号', '缩小字号', '恢复字号']) assert.ok(roles.includes(want), want + ' missing in ' + roles);
+    for (const want of ['close', 'minimize', 'togglefullscreen', 'quit', ...(process.platform === 'darwin' ? ['hide'] : []), 'copy', 'paste', 'selectall', 'undo', '放大字号', '缩小字号', '恢复字号']) assert.ok(roles.includes(want), want + ' missing in ' + roles);
   });
   await t.test('after a crash the deck comes back on the account it was showing', async () => {
     await deck.eval(`(() => { const cols = [{ title: 'z', url: '${site.url}/second', manualTitle: true }]; const acc = { id: 'a1', name: '二号', columns: cols, defaultColumns: cols, defaultsVersion: 99 }; appConfig.accounts.push(acc); window.electronAPI.saveAccount({ account: acc }); switchAccount('a1'); })()`);

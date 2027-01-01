@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { startSite, startApp, suite, until, sleep } = require('./harness');
+const { startSite, startApp, suite, until, sleep, processes } = require('./harness');
 
 (async () => {
   const t = suite('failures');
@@ -33,15 +32,13 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
   });
   await t.test('a renderer crash brings the columns back by themselves', async () => {
     const before = { ...site.hits };
-    const out = execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { maxBuffer: 1 << 26 }).toString().split('\n');
-    const deckPid = await deck.eval('1') && null;
-    // Every renderer child of this app except the deck page's own one.
-    const kids = out.filter((l) => l.trim().split(/\s+/)[1] === String(app.proc.pid) || l.includes(app.dir)).filter((l) => l.includes('--type=renderer'));
-    assert.ok(kids.length >= 2 && deckPid === null, 'renderers found: ' + kids.length);
+    // Every renderer child of this app except the deck page's own one, which
+    // is the first one started (lowest client id).
+    const kids = processes().filter((p) => p.ppid === app.proc.pid && p.cmd.includes('--type=renderer'));
+    assert.ok(kids.length >= 2, 'renderers found: ' + kids.length);
     const t0 = Date.now();
-    // The deck page's renderer is the first one started (lowest client id).
-    const id = (l) => Number((l.match(/--renderer-client-id=(\d+)/) || [])[1]);
-    kids.sort((a, b) => id(a) - id(b)).slice(1).forEach((l) => process.kill(Number(l.trim().split(/\s+/)[0]), 'SIGKILL'));
+    const id = (p) => Number((p.cmd.match(/--renderer-client-id=(\d+)/) || [])[1]);
+    kids.sort((x, y) => id(x) - id(y)).slice(1).forEach((p) => process.kill(p.pid, 'SIGKILL'));
     await until(() => site.hits['/a'] > before['/a'] && site.hits['/b'] > before['/b'] && site.hits['/c'] > before['/c'], 'revived', 10000);
     console.log('        recovered in', Date.now() - t0, 'ms');
     assert.equal(await err('/a'), null);

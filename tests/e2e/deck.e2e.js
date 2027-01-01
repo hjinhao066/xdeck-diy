@@ -96,9 +96,10 @@ const { startSite, startApp, suite, until, sleep } = require('./harness');
   await t.test('text size keys change the page zoom of every column', async () => {
     await deck.eval('jumpToColumn(columns[0])'); await sleep(500);
     const g = await app.guest('/a'); await g.eval('1');
-    const w0 = await g.eval('innerWidth'); await deck.eval("stepTextSize('up')"); await sleep(300);
-    assert.ok(await g.eval('innerWidth') < w0);
-    await deck.eval("stepTextSize('down')"); g.close();
+    const size = await deck.eval('textScale'); await deck.eval('setTextScale(0.6)'); await sleep(300); // small: a narrow column limits the zoom
+    const w0 = await g.eval('innerWidth'); await deck.eval("stepTextSize('up')");
+    await until(async () => await g.eval('innerWidth') < w0, 'page zoomed in');
+    await deck.eval(`setTextScale(${size})`); g.close();
   });
   await t.test('theme switch and dark background', async () => {
     assert.equal(await deck.eval('getComputedStyle(document.documentElement).backgroundColor'), 'rgb(0, 0, 0)');

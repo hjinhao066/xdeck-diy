@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { DatabaseSync } = require('node:sqlite');
-const { startApp, suite, until, sleep, ROOT } = require('./harness');
+const { startApp, suite, until, sleep, cookieFile, ROOT } = require('./harness');
 
 const YEAR = 365 * 86400;
 const webkit = (s) => BigInt(Math.floor(s) + 11644473600) * 1000000n;
@@ -43,7 +43,7 @@ function oldDb(file, rows) {
     return { cookie: cookie.c, app };
   };
   const dir = profile();
-  const file = path.join(dir, 'Partitions', 'x', 'Cookies');
+  const file = cookieFile(dir);
   oldDb(file, [{ name: 'auth_token', value: 'abc', http: 1 }, { name: 'ct0', value: 'x'.repeat(160), ss: 1 }, { name: 'old', value: 'gone', ttl: -60 }, { name: 'part', value: 'p', top: 'https://x.com' }]);
 
   await t.test('old cookies are sent after the upgrade; expired ones are not', async () => {
@@ -55,7 +55,7 @@ function oldDb(file, rows) {
     const { cookie } = await run(dir);
     assert.match(cookie, /auth_token=abc/);
     assert.ok(fs.existsSync(file + '.pre-v2')); assert.ok(!fs.existsSync(file + '.pre-v2.pending'));
-    assert.equal(fs.statSync(file + '.pre-v2').mode & 0o077, 0);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file + '.pre-v2').mode & 0o077, 0); // no mode bits there
   });
   await t.test('a second launch does not overwrite newer cookies with old ones', async () => {
     const db = new DatabaseSync(file); db.exec("update cookies set value='NEW' where name='auth_token'"); db.close();
@@ -73,13 +73,13 @@ function oldDb(file, rows) {
     assert.ok(!fs.existsSync(file + '.pre-v2'));
   });
   await t.test('a damaged cookie file does not stop the app', async () => {
-    const d2 = profile(); const f2 = path.join(d2, 'Partitions', 'x', 'Cookies');
+    const d2 = profile(); const f2 = cookieFile(d2);
     fs.mkdirSync(path.dirname(f2), { recursive: true }); fs.writeFileSync(f2, 'not a database');
     const { app } = await run(d2); app.dispose();
   });
   await t.test('opened twice while logins are being carried over: one window, settings intact', async () => {
     const d4 = profile(); const conf = JSON.parse(fs.readFileSync(path.join(d4, 'config.json'), 'utf8')); conf.accounts[0].name = '我的账号'; fs.writeFileSync(path.join(d4, 'config.json'), JSON.stringify(conf));
-    oldDb(path.join(d4, 'Partitions', 'x', 'Cookies'), Array.from({ length: 3000 }, (_, i) => ({ name: 'c' + i, value: 'v'.repeat(60), host: `h${i % 60}.example.com` })));
+    oldDb(cookieFile(d4), Array.from({ length: 3000 }, (_, i) => ({ name: 'c' + i, value: 'v'.repeat(60), host: `h${i % 60}.example.com` })));
     const spam = setInterval(() => require('node:child_process').spawn(require('electron'), [ROOT, `--user-data-dir=${d4}`, '--xdeck-background'], { stdio: 'ignore' }), 250);
     const app = await startApp({ site, profile: d4, inspect: true }); clearInterval(spam);
     await sleep(2500);
@@ -88,7 +88,7 @@ function oldDb(file, rows) {
     assert.equal(after.length, 1); assert.equal(after[0].name, '我的账号'); assert.equal(after[0].defaultColumns[0].title, 'a'); app.dispose();
   });
   await t.test('a login that cannot be backed up is not opened', async () => {
-    const d5 = profile(); const f5 = path.join(d5, 'Partitions', 'x', 'Cookies'); oldDb(f5, [{ name: 'auth_token', value: 'abc' }]); fs.mkdirSync(f5 + '.pre-v2');
+    const d5 = profile(); const f5 = cookieFile(d5); oldDb(f5, [{ name: 'auth_token', value: 'abc' }]); fs.mkdirSync(f5 + '.pre-v2');
     const p = require('node:child_process').spawn(require('electron'), [ROOT, `--user-data-dir=${d5}`, '--xdeck-background'], { stdio: 'ignore' });
     await new Promise((r) => { p.once('exit', r); setTimeout(() => { p.kill('SIGKILL'); }, 15000); });
     const db = new DatabaseSync(f5); assert.equal(db.prepare('select value from cookies').get().value, 'abc'); db.close();

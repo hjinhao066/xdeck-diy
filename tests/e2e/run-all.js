@@ -2,6 +2,7 @@
 // then the *.solo.js timing checks alone.
 const { readdirSync } = require('node:fs');
 const { spawn } = require('node:child_process');
+require('electron'); // the first use downloads it: once, not from every suite at the same time
 const t0 = Date.now();
 const files = readdirSync(__dirname);
 const run = (f) => new Promise((done) => {
